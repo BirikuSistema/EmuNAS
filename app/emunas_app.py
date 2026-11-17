@@ -1405,6 +1405,10 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str, force_deps: bool
             raise RuntimeError("Falta la contraseña SMB en el apartado de Credenciales SMB.")
 
     log("Configurando unidades de automontaje en systemd…")
+    # Limpiar posibles servicios heredados de versiones beta anteriores
+    root.run(["systemctl", "disable", "--now", "nas-roms-ensure-nfs.service"])
+    root.run(["rm", "-f", f"{UNIT_DIR}/nas-roms-ensure-nfs.service", f"{SYS_DIR}/ensure-nfs.sh"])
+
     old_units = list(cfg.get("installed_units", []))
     stop_units(root, old_units)
     for s in shares:
