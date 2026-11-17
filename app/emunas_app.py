@@ -11,6 +11,7 @@ import argparse
 import concurrent.futures
 import copy
 import datetime
+import fcntl
 import getpass
 import ipaddress
 import json
@@ -2220,6 +2221,67 @@ def run_cli(args) -> int:
     return 0
 
 
+class SingleInstance:
+    """Ensures only one GUI instance runs per user; focuses the existing window if launched again."""
+
+    def __init__(self):
+        self.lock_path = f"/tmp/emunas-{UID}.lock"
+        self.sock_path = f"/tmp/emunas-{UID}.sock"
+        self.lock_file = None
+        self.server = None
+        self.timer = None
+
+    def try_acquire_or_raise(self) -> bool:
+        self.lock_file = open(self.lock_path, "w", encoding="utf-8")
+        try:
+            fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            # Another instance holds the lock -> tell it to raise its window
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                    client.settimeout(1.0)
+                    client.connect(self.sock_path)
+                    client.sendall(b"RAISE\n")
+            except OSError:
+                pass
+            return False
+
+        try:
+            if os.path.exists(self.sock_path):
+                os.unlink(self.sock_path)
+            self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.server.bind(self.sock_path)
+            self.server.listen(5)
+            self.server.setblocking(False)
+        except OSError:
+            self.server = None
+        return True
+
+    def watch_window(self, window: "QtWidgets.QMainWindow"):
+        if self.server is None or QtCore is None:
+            return
+        self.timer = QtCore.QTimer(window)
+        self.timer.setInterval(250)
+
+        def check_incoming():
+            if self.server is None:
+                return
+            try:
+                conn, _ = self.server.accept()
+                with conn:
+                    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized | Qt.WindowState.WindowActive)
+                    window.show()
+                    window.raise_()
+                    window.activateWindow()
+            except BlockingIOError:
+                pass
+            except OSError:
+                pass
+
+        self.timer.timeout.connect(check_incoming)
+        self.timer.start()
+
+
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_TITLE} — NAS ROMs Mounter for EmuDeck & SteamOS")
     parser.add_argument("--status", action="store_true", help="Show current mount status")
@@ -2240,6 +2302,10 @@ def main():
         print("Error: PySide6 o PyQt6 es necesario para abrir la ventana gráfica.", file=sys.stderr)
         sys.exit(1)
 
+    single = SingleInstance()
+    if not single.try_acquire_or_raise():
+        sys.exit(0)
+
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setDesktopFileName(APP_ID)
@@ -2250,6 +2316,7 @@ def main():
     install_system_icons_and_desktop()
 
     w = MainWindow(icon)
+    single.watch_window(w)
     w.show()
     sys.exit(app.exec())
 

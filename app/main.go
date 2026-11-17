@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 //go:embed emunas_app.py
@@ -154,6 +156,14 @@ func main() {
 	pyFile := filepath.Join(targetDir, "emunas_app.py")
 	legacyPyFile := filepath.Join(targetDir, "nas_roms_app.py")
 	svgFile := filepath.Join(targetDir, "emunas.svg")
+
+	existingPy, err := os.ReadFile(pyFile)
+	if err == nil && !bytes.Equal(existingPy, appPy) {
+		// Updating from a previous version: close any running old instance so the new version takes over
+		_ = exec.Command("pkill", "-f", "emunas_app.py").Run()
+		_ = exec.Command("pkill", "-f", "nas_roms_app.py").Run()
+		time.Sleep(250 * time.Millisecond)
+	}
 
 	_ = os.WriteFile(pyFile, appPy, 0755)
 	_ = os.WriteFile(legacyPyFile, appPy, 0755)
