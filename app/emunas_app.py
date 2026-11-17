@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """
-EmuNAS — NAS ROMs Mounter for EmuDeck & SteamOS
-================================================
-Open-source graphical & CLI tool to mount NAS shares (NFS / SMB) on SteamOS
-and seamlessly link emulation ROM/BIOS folders into EmuDeck / ES-DE.
+EmuNAS — Sincronizador de ROMs en NAS para EmuDeck y SteamOS
+============================================================
+Aplicación gráfica minimalista y asistente guiado para montar carpetas
+de cualquier NAS (NFS o SMB) en SteamOS y enlazarlas en EmuDeck.
 
-Compatible with any NAS:
-  Synology (DSM), UGREEN (UGOS), QNAP (QTS/QuTS), TrueNAS, Unraid,
-  OpenMediaVault, CasaOS, or any Linux/Windows/macOS NFS/SMB server.
-
-License: MIT
+Licencia: MIT
 """
 import argparse
 import concurrent.futures
@@ -18,7 +14,6 @@ import datetime
 import getpass
 import ipaddress
 import json
-import locale
 import os
 import re
 import shutil
@@ -45,7 +40,7 @@ if QtCore is not None:
 
 APP_ID = "emunas"
 APP_TITLE = "EmuNAS"
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 HOME = Path.home()
 USER = os.environ.get("USER") or getpass.getuser()
@@ -62,9 +57,8 @@ CRED_FILE = f"{SYS_DIR}/smb-credentials"
 ENSURE_UNIT = "nas-roms-ensure-deps.service"
 UNIT_DIR = "/etc/systemd/system"
 
-# Friendly console names for EmuDeck / ES-DE folders
 SYSTEM_NAMES = {
-    "3do": "3DO Interactive Multiplayer",
+    "3do": "3DO",
     "3ds": "Nintendo 3DS",
     "n3ds": "Nintendo 3DS",
     "amiga": "Commodore Amiga",
@@ -78,28 +72,27 @@ SYSTEM_NAMES = {
     "c64": "Commodore 64",
     "cdimono1": "Philips CD-i",
     "colecovision": "ColecoVision",
-    "cps1": "Capcom Play System I",
-    "cps2": "Capcom Play System II",
-    "cps3": "Capcom Play System III",
+    "cps1": "Capcom CPS-1",
+    "cps2": "Capcom CPS-2",
+    "cps3": "Capcom CPS-3",
     "dos": "MS-DOS",
     "dreamcast": "Sega Dreamcast",
     "fbneo": "FinalBurn Neo",
     "fds": "Famicom Disk System",
-    "gameandwatch": "Nintendo Game & Watch",
+    "gameandwatch": "Game & Watch",
     "gamegear": "Sega Game Gear",
-    "gb": "Nintendo Game Boy",
-    "fba": "FinalBurn Alpha",
-    "gba": "Nintendo Game Boy Advance",
-    "gbc": "Nintendo Game Boy Color",
+    "gb": "Game Boy",
+    "gba": "Game Boy Advance",
+    "gbc": "Game Boy Color",
     "gc": "Nintendo GameCube",
     "gamecube": "Nintendo GameCube",
-    "genesis": "Sega Genesis / Mega Drive",
-    "intellivision": "Mattel Intellivision",
+    "genesis": "Sega Genesis",
+    "intellivision": "Intellivision",
     "jaguar": "Atari Jaguar",
     "lynx": "Atari Lynx",
-    "mame": "MAME Arcade",
-    "mastersystem": "Sega Master System",
-    "megadrive": "Sega Mega Drive",
+    "mame": "MAME",
+    "mastersystem": "Master System",
+    "megadrive": "Mega Drive",
     "model2": "Sega Model 2",
     "model3": "Sega Model 3",
     "msx": "MSX",
@@ -108,45 +101,40 @@ SYSTEM_NAMES = {
     "naomi": "Sega NAOMI",
     "naomi2": "Sega NAOMI 2",
     "nds": "Nintendo DS",
-    "neogeo": "SNK Neo Geo",
-    "neogeocd": "SNK Neo Geo CD",
-    "nes": "Nintendo Entertainment System (NES)",
+    "neogeo": "Neo Geo",
+    "neogeocd": "Neo Geo CD",
+    "nes": "Nintendo NES",
     "ngp": "Neo Geo Pocket",
     "ngpc": "Neo Geo Pocket Color",
-    "openbor": "OpenBOR",
-    "pc88": "NEC PC-8800",
-    "pc98": "NEC PC-9800",
-    "pcengine": "NEC PC Engine / TurboGrafx-16",
-    "pcenginecd": "NEC PC Engine CD",
+    "pcengine": "PC Engine / TurboGrafx-16",
+    "pcenginecd": "PC Engine CD",
     "pico8": "PICO-8",
     "ports": "PC Ports",
-    "ps2": "Sony PlayStation 2",
-    "ps3": "Sony PlayStation 3",
-    "ps4": "Sony PlayStation 4",
-    "psp": "Sony PlayStation Portable (PSP)",
-    "psvita": "Sony PlayStation Vita",
-    "psx": "Sony PlayStation (PS1)",
+    "ps2": "PlayStation 2",
+    "ps3": "PlayStation 3",
+    "ps4": "PlayStation 4",
+    "psp": "PlayStation Portable",
+    "psvita": "PlayStation Vita",
+    "psx": "PlayStation",
     "saturn": "Sega Saturn",
     "scummvm": "ScummVM",
     "sega32x": "Sega 32X",
-    "segacd": "Sega CD / Mega-CD",
+    "segacd": "Sega CD",
     "sg-1000": "Sega SG-1000",
-    "snes": "Super Nintendo (SNES)",
-    "supergrafx": "NEC SuperGrafx",
+    "snes": "Super Nintendo",
+    "supergrafx": "PC Engine SuperGrafx",
     "switch": "Nintendo Switch",
     "tg16": "TurboGrafx-16",
-    "tg-cd": "TurboGrafx-CD",
-    "tic80": "TIC-80",
     "vectrex": "Vectrex",
-    "virtualboy": "Nintendo Virtual Boy",
+    "virtualboy": "Virtual Boy",
     "wii": "Nintendo Wii",
     "wiiu": "Nintendo Wii U",
-    "wonderswan": "Bandai WonderSwan",
-    "wonderswancolor": "Bandai WonderSwan Color",
+    "wonderswan": "WonderSwan",
+    "wonderswancolor": "WonderSwan Color",
     "x68000": "Sharp X68000",
-    "xbox": "Microsoft Xbox",
-    "xbox360": "Microsoft Xbox 360",
-    "zxspectrum": " Sinclair ZX Spectrum",
+    "xbox": "Xbox",
+    "xbox360": "Xbox 360",
+    "zxspectrum": "ZX Spectrum",
 }
 KNOWN_SYSTEMS = set(SYSTEM_NAMES.keys())
 
@@ -154,413 +142,256 @@ NFS_VERSIONS = ["4.2", "4.1", "4", "3"]
 SMB_VERSIONS = ["", "3.1.1", "3.0", "2.1"]
 PROTO_LABEL = {"nfs": "NFS", "smb": "SMB"}
 
-# =============================================================================
-# Internationalization (ES / EN)
-# =============================================================================
-STRINGS = {
-    "es": {
-        "subtitle": "Monta tus ROMs y BIOS desde cualquier NAS en SteamOS y EmuDeck",
-        "tab_main": "1 · Configuración y Carpetas",
-        "tab_links": "2 · Sistemas Enlazados",
-        "tab_guide": "3 · Guía según tu NAS",
-        "tab_log": "4 · Registro",
-        "status_nfs": "Cliente NFS",
-        "status_smb": "Cliente SMB",
-        "status_nas": "NAS en red",
-        "status_boot": "Autoarranque",
-        "status_mounts": "Montadas",
-        "status_links": "Enlaces",
-        "btn_refresh": "⟳ Estado",
-        "card_conn": "Servidor NAS y Rutas Locales",
-        "card_conn_sub": "Compatible con Synology, UGREEN, QNAP, TrueNAS, Unraid, OMV y cualquier servidor NFS/SMB.",
-        "lbl_nas_host": "IP o Hostname del NAS:",
-        "ph_nas_host": "Ej. 192.168.1.50 o synology.local",
-        "btn_scan": "🔎 Buscar en la red",
-        "lbl_local_ip": "IP de este dispositivo:",
-        "ph_local_ip": "Detectada automáticamente",
-        "btn_copy": "📋 Copiar IP",
-        "lbl_roms_path": "Carpeta ROMs (EmuDeck):",
-        "btn_detect": "Autodetectar",
-        "btn_open": "📂 Abrir",
-        "card_smb": "Credenciales SMB / CIFS (Opcional — solo si usas SMB)",
-        "lbl_smb_user": "Usuario SMB:",
-        "ph_smb_user": "Deja en blanco para invitado (guest) o si solo usas NFS",
-        "lbl_smb_pass": "Contraseña SMB:",
-        "ph_smb_pass_saved": "•••••••• (guardada en /etc/nas-roms; escribe para cambiarla)",
-        "ph_smb_pass_empty": "Contraseña del usuario en el NAS",
-        "smb_note": "Nota: NFS no utiliza usuario ni contraseña (el NAS autoriza directamente la IP de tu dispositivo). "
-                    "Si usas SMB, las credenciales se guardan en /etc/nas-roms con permisos exclusivos de root (0600).",
-        "card_shares": "Carpetas del NAS a Montar",
-        "card_shares_sub": "Añade una o varias carpetas compartidas (por ejemplo, ROMs de emulación, BIOS, capturas...).",
-        "col_name": "Nombre",
-        "col_proto": "Protocolo",
-        "col_remote": "Ruta en el NAS",
-        "col_mode": "Integración",
-        "col_status": "Estado",
-        "btn_add_share": "＋ Añadir carpeta",
-        "btn_edit_share": "✎ Editar",
-        "btn_open_share": "📂 Abrir montaje",
-        "btn_del_share": "🗑 Quitar",
-        "empty_shares": "Aún no has añadido ninguna carpeta del NAS.\n"
-                        "Pulsa «＋ Añadir carpeta» para conectar tus ROMs o BIOS.",
-        "btn_apply": "✔  Guardar y Aplicar Configuración",
-        "btn_repair": "🛠  Reparar (Post-actualización SteamOS)",
-        "btn_uninstall": "Desinstalar",
-        "mode_systems": "Consolas → EmuDeck",
-        "mode_folder": "Carpeta completa → Ruta",
-        "mode_mount": "Solo montar",
-        "st_mounted": "● Montada",
-        "st_unmounted": "○ No montada",
-        "st_pending": "◌ Pendiente de aplicar",
-        "banner_fix": "⚠️ Se ha detectado que falta algún componente (habitual tras actualizar SteamOS). "
-                      "Pulsa «🛠 Reparar» abajo para restaurarlo en un clic.",
-        "banner_offline": "⚠️ El NAS no responde en la red. Verifica que esté encendido y en la misma red local.",
-        "links_header": "Enlaces simbólicos activos hacia el NAS",
-        "links_sub": "Tus carpetas locales originales nunca se borran: se guardan en 'roms_backup_nas' y se restauran si desinstalas.",
-        "col_link_sys": "Sistema / Carpeta",
-        "col_link_local": "Ruta en EmuDeck",
-        "col_link_target": "Ruta destino en el NAS",
-        "col_link_state": "Estado",
-        "btn_copy_log": "📋 Copiar registro",
-        "btn_clear_log": "Limpiar vista",
-        "dlg_new_title": "Añadir carpeta del NAS",
-        "dlg_edit_title": "Editar carpeta «{name}»",
-        "dlg_lbl_name": "Nombre identificador:",
-        "dlg_lbl_proto": "Protocolo de red:",
-        "dlg_proto_nfs": "NFS  (Recomendado — más rápido en Linux/SteamOS, sin contraseñas)",
-        "dlg_proto_smb": "SMB / CIFS  (Compatible con Windows/Samba, usa usuario y contraseña)",
-        "dlg_lbl_remote": "Carpeta en el NAS:",
-        "dlg_btn_list": "📋 Listar carpetas del NAS",
-        "dlg_btn_explore": "🔍  Conectar al NAS y explorar contenido",
-        "dlg_lbl_subdir": "Subcarpeta raíz:",
-        "dlg_mode_group": "¿Cómo quieres integrar esta carpeta?",
-        "dlg_mode_sys": "Enlazar subcarpetas de consolas (snes, ps2, switch, gc…) dentro de EmuDeck",
-        "dlg_mode_fld": "Enlazar toda la carpeta en una ruta específica (ej. ~/Emulation/bios)",
-        "dlg_mode_mnt": "Solo montarla en ~/mounts/NAS/… sin crear enlaces",
-        "dlg_sys_group": "Selecciona las consolas a sincronizar desde el NAS",
-        "dlg_filter_ph": "🔎 Filtrar consolas (ej. switch, ps2, gamecube, snes…)",
-        "dlg_btn_emudeck": "Solo EmuDeck",
-        "dlg_btn_all": "Todas",
-        "dlg_btn_none": "Ninguna",
-        "dlg_sys_hint": "Pulsa «Conectar al NAS y explorar contenido» para cargar las carpetas.",
-        "dlg_cancel": "Cancelar",
-        "dlg_accept": "Aceptar carpeta",
-    },
-    "en": {
-        "subtitle": "Mount your ROMs & BIOS from any NAS on SteamOS and EmuDeck",
-        "tab_main": "1 · Setup & Shares",
-        "tab_links": "2 · Linked Systems",
-        "tab_guide": "3 · NAS Setup Guide",
-        "tab_log": "4 · Activity Log",
-        "status_nfs": "NFS Client",
-        "status_smb": "SMB Client",
-        "status_nas": "NAS Online",
-        "status_boot": "Autoboot",
-        "status_mounts": "Mounted",
-        "status_links": "Symlinks",
-        "btn_refresh": "⟳ Status",
-        "card_conn": "NAS Server & Local Paths",
-        "card_conn_sub": "Works with Synology, UGREEN, QNAP, TrueNAS, Unraid, OMV, and any NFS/SMB server.",
-        "lbl_nas_host": "NAS IP or Hostname:",
-        "ph_nas_host": "e.g. 192.168.1.50 or synology.local",
-        "btn_scan": "🔎 Scan Network",
-        "lbl_local_ip": "This device's IP:",
-        "ph_local_ip": "Auto-detected",
-        "btn_copy": "📋 Copy IP",
-        "lbl_roms_path": "EmuDeck ROMs Path:",
-        "btn_detect": "Auto-detect",
-        "btn_open": "📂 Open",
-        "card_smb": "SMB / CIFS Credentials (Optional — only if using SMB)",
-        "lbl_smb_user": "SMB Username:",
-        "ph_smb_user": "Leave blank for guest or if only using NFS",
-        "lbl_smb_pass": "SMB Password:",
-        "ph_smb_pass_saved": "•••••••• (saved in /etc/nas-roms; type to change)",
-        "ph_smb_pass_empty": "NAS user password",
-        "smb_note": "Note: NFS does not use a username/password (your NAS authorizes this device's IP address). "
-                    "For SMB, credentials are stored in /etc/nas-roms with root-only permissions (0600).",
-        "card_shares": "NAS Shared Folders",
-        "card_shares_sub": "Add one or multiple shared folders (e.g. Emulation ROMs, BIOS, saves, media...).",
-        "col_name": "Name",
-        "col_proto": "Protocol",
-        "col_remote": "NAS Path",
-        "col_mode": "Integration",
-        "col_status": "Status",
-        "btn_add_share": "＋ Add Share",
-        "btn_edit_share": "✎ Edit",
-        "btn_open_share": "📂 Open Mount",
-        "btn_del_share": "🗑 Remove",
-        "empty_shares": "No NAS folders added yet.\n"
-                        "Click «＋ Add Share» to connect your ROMs or BIOS.",
-        "btn_apply": "✔  Save & Apply Configuration",
-        "btn_repair": "🛠  Repair (After SteamOS Update)",
-        "btn_uninstall": "Uninstall",
-        "mode_systems": "Systems → EmuDeck",
-        "mode_folder": "Full Folder → Path",
-        "mode_mount": "Mount Only",
-        "st_mounted": "● Mounted",
-        "st_unmounted": "○ Unmounted",
-        "st_pending": "◌ Pending apply",
-        "banner_fix": "⚠️ Missing system component detected (common after a SteamOS update). "
-                      "Click «🛠 Repair» below to restore everything in one click.",
-        "banner_offline": "⚠️ NAS is not responding on the network. Check that it is powered on and on the same LAN.",
-        "links_header": "Active Symbolic Links to NAS",
-        "links_sub": "Your original local folders are never deleted: they are backed up to 'roms_backup_nas' and restored on uninstall.",
-        "col_link_sys": "System / Folder",
-        "col_link_local": "Local EmuDeck Path",
-        "col_link_target": "Target NAS Path",
-        "col_link_state": "Status",
-        "btn_copy_log": "📋 Copy Log",
-        "btn_clear_log": "Clear View",
-        "dlg_new_title": "Add NAS Shared Folder",
-        "dlg_edit_title": "Edit Share «{name}»",
-        "dlg_lbl_name": "Display Name:",
-        "dlg_lbl_proto": "Network Protocol:",
-        "dlg_proto_nfs": "NFS  (Recommended — faster on Linux/SteamOS, IP-based auth)",
-        "dlg_proto_smb": "SMB / CIFS  (Windows/Samba compatible, user/password auth)",
-        "dlg_lbl_remote": "NAS Share Path:",
-        "dlg_btn_list": "📋 List NAS Shares",
-        "dlg_btn_explore": "🔍  Connect to NAS & Load Folders",
-        "dlg_lbl_subdir": "Root Subfolder:",
-        "dlg_mode_group": "How should this folder be integrated?",
-        "dlg_mode_sys": "Link console subfolders (snes, ps2, switch, gc…) into EmuDeck ROMs",
-        "dlg_mode_fld": "Link the entire folder to a custom path (e.g. ~/Emulation/bios)",
-        "dlg_mode_mnt": "Mount only in ~/mounts/NAS/… without creating symlinks",
-        "dlg_sys_group": "Select console folders to link from NAS",
-        "dlg_filter_ph": "🔎 Filter consoles (e.g. switch, ps2, gamecube, snes…)",
-        "dlg_btn_emudeck": "EmuDeck Only",
-        "dlg_btn_all": "Select All",
-        "dlg_btn_none": "None",
-        "dlg_sys_hint": "Click «Connect to NAS & Load Folders» to inspect directories.",
-        "dlg_cancel": "Cancel",
-        "dlg_accept": "Save Share",
-    },
-}
-
-
-def detect_default_lang() -> str:
-    loc = (os.environ.get("LC_ALL") or os.environ.get("LANG") or "").lower()
-    if not loc:
-        try:
-            loc = (locale.getlocale()[0] or "").lower()
-        except Exception:
-            loc = ""
-    return "en" if loc.startswith("en") else "es"
-
 
 # =============================================================================
-# Modern Minimalist Dark Stylesheet (QSS)
+# Minimalist Modern Stylesheet
 # =============================================================================
-MODERN_QSS = """
+MINIMAL_QSS = """
 QMainWindow, QDialog {
-    background-color: #0b0f17;
-    color: #e2e8f0;
-    font-family: "Inter", "Noto Sans", "Segoe UI", "Cantarell", sans-serif;
+    background-color: #0f141c;
+    color: #e6edf3;
+    font-family: "Inter", "Noto Sans", "Cantarell", sans-serif;
     font-size: 13px;
 }
 QWidget {
-    color: #e2e8f0;
+    color: #e6edf3;
 }
 QFrame#Card {
-    background-color: #131b26;
-    border: 1px solid #1f2b3d;
-    border-radius: 10px;
+    background-color: #161d28;
+    border: 1px solid #232e3f;
+    border-radius: 12px;
 }
-QFrame#HeaderBar {
-    background-color: #111823;
-    border: 1px solid #1e293b;
-    border-radius: 10px;
+QFrame#ShareCard {
+    background-color: #161d28;
+    border: 1px solid #232e3f;
+    border-radius: 12px;
 }
-QFrame#StatusBarCard {
-    background-color: #111823;
-    border: 1px solid #1e293b;
-    border-radius: 8px;
+QFrame#ShareCard:hover {
+    border-color: #304159;
+    background-color: #19212e;
 }
-QLabel#CardTitle {
-    font-size: 15px;
+QLabel#Title {
+    font-size: 20px;
     font-weight: 700;
     color: #f8fafc;
 }
-QLabel#CardSub {
+QLabel#SectionTitle {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+QLabel#Muted {
+    color: #8b98a9;
     font-size: 12px;
-    color: #94a3b8;
-}
-QLabel#StatusPill {
-    background-color: #182232;
-    border: 1px solid #26354d;
-    border-radius: 12px;
-    padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 600;
-}
-QTabWidget::pane {
-    border: 1px solid #1f2b3d;
-    border-radius: 10px;
-    background-color: #0e141f;
-    top: -1px;
-}
-QTabBar::tab {
-    background-color: #131b26;
-    color: #94a3b8;
-    border: 1px solid #1f2b3d;
-    border-bottom: none;
-    border-top-left-radius: 8px;
-    border-top-right-radius: 8px;
-    padding: 9px 18px;
-    margin-right: 4px;
-    font-weight: 600;
-}
-QTabBar::tab:selected {
-    background-color: #1e293b;
-    color: #38bdf8;
-    border-color: #2d3f59;
-}
-QTabBar::tab:hover:!selected {
-    background-color: #182230;
-    color: #e2e8f0;
 }
 QLineEdit, QComboBox, QPlainTextEdit {
-    background-color: #0b1018;
-    border: 1px solid #28364a;
-    border-radius: 7px;
-    padding: 7px 10px;
-    color: #f1f5f9;
+    background-color: #0b0f16;
+    border: 1px solid #263244;
+    border-radius: 8px;
+    padding: 8px 12px;
+    color: #f0f6fc;
     selection-background-color: #2563eb;
 }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {
-    border: 1px solid #38bdf8;
-    background-color: #0d131d;
-}
-QLineEdit:disabled, QComboBox:disabled {
-    background-color: #111620;
-    color: #64748b;
-    border-color: #1b2432;
+QLineEdit:focus, QComboBox:focus {
+    border-color: #3b82f6;
 }
 QComboBox::drop-down {
     border: none;
     width: 24px;
 }
 QComboBox QAbstractItemView {
-    background-color: #131b26;
-    border: 1px solid #2d3f59;
+    background-color: #161d28;
+    border: 1px solid #2e3d52;
     selection-background-color: #2563eb;
-    color: #f1f5f9;
+    color: #f0f6fc;
     padding: 4px;
 }
 QPushButton {
-    background-color: #1e293b;
-    border: 1px solid #2e3f59;
-    border-radius: 7px;
-    padding: 7px 14px;
-    color: #f1f5f9;
+    background-color: #1c2533;
+    border: 1px solid #2b394d;
+    border-radius: 8px;
+    padding: 8px 16px;
+    color: #e6edf3;
     font-weight: 600;
 }
 QPushButton:hover {
-    background-color: #26354d;
-    border-color: #3b5275;
+    background-color: #243042;
+    border-color: #3b4d66;
 }
 QPushButton:pressed {
-    background-color: #17202e;
+    background-color: #151c27;
 }
 QPushButton:disabled {
-    background-color: #131a24;
-    border-color: #1c2636;
-    color: #475569;
+    background-color: #131922;
+    border-color: #1c2430;
+    color: #4b5563;
 }
 QPushButton#PrimaryBtn {
-    background-color: #0284c7;
-    border: 1px solid #38bdf8;
-    color: #ffffff;
-    font-size: 14px;
-    font-weight: 700;
-    padding: 10px 20px;
-}
-QPushButton#PrimaryBtn:hover {
-    background-color: #0369a1;
-}
-QPushButton#PrimaryBtn:disabled {
-    background-color: #1e293b;
-    border-color: #334155;
-    color: #64748b;
-}
-QPushButton#AccentBtn {
-    background-color: #1d4ed8;
+    background-color: #2563eb;
     border: 1px solid #3b82f6;
     color: #ffffff;
     font-weight: 600;
+    padding: 9px 20px;
 }
-QPushButton#AccentBtn:hover {
-    background-color: #2563eb;
+QPushButton#PrimaryBtn:hover {
+    background-color: #1d4ed8;
 }
-QPushButton#DangerBtn {
-    background-color: #1f161b;
-    border: 1px solid #4c232e;
-    color: #fda4af;
+QPushButton#SubtleBtn {
+    background-color: transparent;
+    border: 1px solid #263244;
+    color: #9ca3af;
+    padding: 6px 12px;
+    font-size: 12px;
 }
-QPushButton#DangerBtn:hover {
-    background-color: #3b1822;
-    border-color: #e11d48;
-    color: #ffe4e6;
+QPushButton#SubtleBtn:hover {
+    background-color: #1c2533;
+    color: #f0f6fc;
 }
-QTableWidget, QListWidget {
-    background-color: #0b1018;
-    alternate-background-color: #0f1622;
-    border: 1px solid #222f42;
+QPushButton#DangerSubtleBtn {
+    background-color: transparent;
+    border: 1px solid #3f2229;
+    color: #fca5a5;
+    padding: 6px 12px;
+    font-size: 12px;
+}
+QPushButton#DangerSubtleBtn:hover {
+    background-color: #31181e;
+    border-color: #ef4444;
+    color: #fecaca;
+}
+QListWidget {
+    background-color: #0b0f16;
+    border: 1px solid #232e3f;
     border-radius: 8px;
-    gridline-color: #192332;
     outline: none;
+    padding: 4px;
 }
-QTableWidget::item, QListWidget::item {
-    padding: 6px 8px;
-    border-bottom: 1px solid #151e2b;
+QListWidget::item {
+    padding: 7px 10px;
+    border-radius: 6px;
 }
-QTableWidget::item:selected, QListWidget::item:selected {
+QListWidget::item:selected {
     background-color: #1e3a5f;
     color: #ffffff;
 }
-QHeaderView::section {
-    background-color: #131b26;
-    color: #94a3b8;
-    font-weight: 700;
-    font-size: 12px;
+QScrollArea {
     border: none;
-    border-bottom: 1px solid #243247;
-    padding: 8px;
-}
-QGroupBox {
-    background-color: #131b26;
-    border: 1px solid #1f2b3d;
-    border-radius: 9px;
-    margin-top: 12px;
-    padding-top: 10px;
-    font-weight: 700;
-    color: #cbd5e1;
-}
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-}
-QRadioButton, QCheckBox {
-    spacing: 8px;
+    background-color: transparent;
 }
 QScrollBar:vertical {
-    background: #0b1018;
-    width: 10px;
+    background: transparent;
+    width: 8px;
     margin: 0;
-    border-radius: 5px;
 }
 QScrollBar::handle:vertical {
-    background: #28364a;
+    background: #283548;
     min-height: 24px;
-    border-radius: 5px;
+    border-radius: 4px;
 }
 QScrollBar::handle:vertical:hover {
-    background: #38bdf8;
+    background: #3b82f6;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0;
 }
 """
+
+
+# =============================================================================
+# Icon Generator (Programmatic PNG + QIcon, zero SVG plugin dependency)
+# =============================================================================
+def create_app_icon() -> "QtGui.QIcon":
+    icon = QtGui.QIcon()
+    for size in (16, 32, 48, 64, 128, 256):
+        pix = render_app_pixmap(size)
+        icon.addPixmap(pix)
+    return icon
+
+
+def render_app_pixmap(size: int) -> "QtGui.QPixmap":
+    pix = QtGui.QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(pix)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+    s = float(size)
+
+    # Background squircle
+    bg_grad = QtGui.QLinearGradient(0, 0, s, s)
+    bg_grad.setColorAt(0.0, QtGui.QColor("#1e293b"))
+    bg_grad.setColorAt(1.0, QtGui.QColor("#0f172a"))
+    p.setPen(QtGui.QPen(QtGui.QColor("#334155"), max(1.0, s * 0.02)))
+    p.setBrush(QtGui.QBrush(bg_grad))
+    m = s * 0.06
+    p.drawRoundedRect(QtCore.QRectF(m, m, s - 2 * m, s - 2 * m), s * 0.22, s * 0.22)
+
+    # Minimalist NAS Drive Bay 1 (Top)
+    bay_w = s * 0.58
+    bay_h = s * 0.19
+    bay_x = (s - bay_w) / 2.0
+    bay1_y = s * 0.25
+    bay2_y = s * 0.50
+
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QtGui.QColor("#3b82f6"))
+    p.drawRoundedRect(QtCore.QRectF(bay_x, bay1_y, bay_w, bay_h), s * 0.05, s * 0.05)
+
+    p.setBrush(QtGui.QColor("#2563eb"))
+    p.drawRoundedRect(QtCore.QRectF(bay_x, bay2_y, bay_w, bay_h), s * 0.05, s * 0.05)
+
+    # LED dots on bays
+    p.setBrush(QtGui.QColor("#ffffff"))
+    dot_r = s * 0.032
+    p.drawEllipse(QtCore.QPointF(bay_x + bay_w - s * 0.09, bay1_y + bay_h / 2.0), dot_r, dot_r)
+    p.setBrush(QtGui.QColor("#34d399"))
+    p.drawEllipse(QtCore.QPointF(bay_x + bay_w - s * 0.09, bay2_y + bay_h / 2.0), dot_r, dot_r)
+
+    # Subtle accent bar at bottom
+    p.setBrush(QtGui.QColor("#60a5fa"))
+    bar_w = s * 0.28
+    p.drawRoundedRect(QtCore.QRectF((s - bar_w) / 2.0, s * 0.77, bar_w, s * 0.045), s * 0.02, s * 0.02)
+
+    p.end()
+    return pix
+
+
+def install_system_icons_and_desktop():
+    """Saves PNG icons into XDG hicolor dirs and updates .desktop files so KDE Plasma always shows the icon."""
+    if QtGui is None:
+        return
+    try:
+        target_dir = HOME / ".local" / "share" / "nas-roms"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        main_png = target_dir / "emunas.png"
+        render_app_pixmap(256).save(str(main_png), "PNG")
+
+        for sz in (48, 64, 128, 256):
+            ic_dir = HOME / ".local" / "share" / "icons" / "hicolor" / f"{sz}x{sz}" / "apps"
+            ic_dir.mkdir(parents=True, exist_ok=True)
+            render_app_pixmap(sz).save(str(ic_dir / "emunas.png"), "PNG")
+
+        launcher = target_dir / "lanzador.sh"
+        exec_cmd = str(launcher) if launcher.exists() else f"python3 {Path(__file__).resolve()}"
+        entry = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=EmuNAS\n"
+            "GenericName=ROMs del NAS en EmuDeck\n"
+            "Comment=Sincroniza tus carpetas de juegos del NAS con EmuDeck\n"
+            f"Exec={exec_cmd}\n"
+            f"Icon={main_png}\n"
+            "Terminal=false\n"
+            "Categories=Game;Utility;\n"
+            "StartupNotify=true\n"
+            "StartupWMClass=emunas\n"
+        )
+        apps_dir = HOME / ".local" / "share" / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("emunas.desktop", "nas-roms.desktop"):
+            p = apps_dir / name
+            p.write_text(entry, encoding="utf-8")
+            p.chmod(0o755)
+    except OSError:
+        pass
 
 
 # =============================================================================
@@ -616,7 +447,6 @@ def valid_ip(ip: str) -> bool:
 
 
 def valid_host(host: str) -> bool:
-    """Accepts both IPv4 addresses (192.168.1.50) and hostnames (nas.local, synology)."""
     h = (host or "").strip()
     if not h or len(h) > 253 or any(c in h for c in " \t\n/\\:;\"'`$!&|<>"):
         return False
@@ -639,7 +469,6 @@ def local_ip() -> str:
 def unit_name(path, suffix: str) -> str:
     r = sh(["systemd-escape", "-p", f"--suffix={suffix}", str(path)])
     if r.returncode != 0 or not r.stdout.strip():
-        # Fallback pure-python systemd path escaping for non-systemd test environments
         escaped = str(path).strip("/").replace("-", "\\x2d").replace("/", "-")
         return f"{escaped}.{suffix}"
     return r.stdout.strip()
@@ -667,7 +496,8 @@ def is_net_mounted(path) -> bool:
 
 
 def unit_enabled(unit: str) -> bool:
-    return sh(["systemctl", "is-enabled", unit]).stdout.strip() == "enabled"
+    out = sh(["systemctl", "is-enabled", unit]).stdout.strip()
+    return out in ("enabled", "Enabled") or Path(f"/etc/systemd/system/multi-user.target.wants/{unit}").exists()
 
 
 def sanitize_id(name: str) -> str:
@@ -720,33 +550,22 @@ def friendly_error(err: str, proto: str, steam_ip: str) -> str:
         msg = (
             f"El NAS ha rechazado el permiso NFS para este dispositivo ({lip}).\n\n"
             f"Cómo solucionarlo en tu NAS:\n"
-            f"• Autoriza la IP {lip} (o toda tu red local {'.'.join(lip.split('.')[:3])}.0/24) en los Permisos NFS de la carpeta.\n"
-            f"• Activa permisos de Lectura/Escritura.\n"
-            f"• En 'Squash' / 'Mapeo de usuarios', elige «Asignar todos los usuarios a admin/root» (all_squash)."
+            f"• En los Permisos NFS de la carpeta compartida, añade la IP {lip} (o tu red {'.'.join(lip.split('.')[:3])}.0/24).\n"
+            f"• Elige permiso de Lectura/Escritura.\n"
+            f"• En 'Squash', elige «Asignar todos los usuarios a admin»."
         )
     elif "permission denied" in e or "error(13)" in e or "logon failure" in e:
-        msg = (
-            "El NAS ha rechazado el usuario o la contraseña SMB, o ese usuario no tiene permisos de lectura/escritura "
-            "sobre la carpeta compartida."
-        )
+        msg = "Usuario o contraseña SMB incorrectos, o sin permisos sobre esa carpeta."
     elif "no such file" in e or "error(2)" in e or "bad network name" in e:
-        msg = (
-            "El NAS indica que la carpeta compartida no existe o no tiene activado el protocolo seleccionado.\n\n"
-            "• Si usas NFS: verifica en tu NAS que la carpeta tiene Permisos NFS habilitados.\n"
-            "• Usa el botón «📋 Listar carpetas del NAS» para ver las rutas exactas exportadas."
-        )
+        msg = "El NAS indica que esa carpeta no existe o no tiene activado el permiso NFS/SMB."
     elif "no route" in e or "timed out" in e or "connection refused" in e or "unreachable" in e or "error(115)" in e:
-        msg = (
-            "No se puede contactar con el NAS en la red.\n\n"
-            "• Comprueba que el NAS está encendido y en la misma red local (no en una red Wi-Fi de invitados).\n"
-            "• Verifica que el servicio NFS (puerto 2049) o SMB (puerto 445) está activo en el panel del NAS."
-        )
+        msg = "No se puede contactar con el NAS. Comprueba que esté encendido y con el servicio NFS/SMB activo."
     else:
-        msg = "No se pudo montar la carpeta del NAS."
+        msg = "No se pudo conectar con la carpeta del NAS."
 
     detail = err.strip()
     if detail:
-        msg += f"\n\nDetalle técnico del sistema:\n{detail}"
+        msg += f"\n\nDetalle del sistema:\n{detail}"
     return msg
 
 
@@ -754,7 +573,6 @@ def friendly_error(err: str, proto: str, steam_ip: str) -> str:
 # Configuration Management
 # =============================================================================
 DEFAULT_CFG = {
-    "lang": detect_default_lang(),
     "nas_ip": "",
     "steam_ip": "",
     "smb_user": "",
@@ -774,8 +592,6 @@ def load_cfg() -> dict:
             cfg.update(data)
     except (OSError, ValueError):
         pass
-    if cfg.get("lang") not in ("es", "en"):
-        cfg["lang"] = "es"
     return cfg
 
 
@@ -887,7 +703,7 @@ class Root:
     def run_ok(self, args, timeout=120):
         r = self.run(args, timeout)
         if r.returncode != 0:
-            raise RuntimeError(f"Command failed «{' '.join(map(str, args))}»:\n{(r.stderr or r.stdout).strip()}")
+            raise RuntimeError(f"Error ejecutando «{' '.join(map(str, args))}»:\n{(r.stderr or r.stdout).strip()}")
         return r
 
     def write_file(self, dest: str, content: str, mode="0644"):
@@ -904,11 +720,9 @@ class Root:
 
 
 # =============================================================================
-# Systemd & Self-Healing Templates
+# Systemd Templates
 # =============================================================================
 ENSURE_SCRIPT_CONTENT = r"""#!/bin/bash
-# Installed by EmuNAS (https://github.com/)
-# Automatically reinstalls nfs-utils / cifs-utils if wiped by a SteamOS update.
 PKGS=$(cat /etc/nas-roms/packages 2>/dev/null)
 [ -z "$PKGS" ] && PKGS="nfs-utils"
 
@@ -921,10 +735,8 @@ for p in $PKGS; do
     esac
 done
 if [ -z "$missing" ]; then
-    echo "$(date '+%F %T') Dependencies OK ($PKGS)"
     exit 0
 fi
-echo "$(date '+%F %T') Missing:$missing -> reinstalling"
 
 RO_ENABLED=0
 if command -v steamos-readonly >/dev/null 2>&1; then
@@ -940,7 +752,6 @@ pacman-key --populate archlinux holo 2>/dev/null || pacman-key --populate archli
 ok=1
 for i in $(seq 1 12); do
     if pacman -Sy --noconfirm --needed $missing; then ok=0; break; fi
-    echo "Attempt $i failed (waiting for network...). Retrying in 5s..."
     sleep 5
 done
 exit $ok
@@ -957,8 +768,6 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart={ENSURE_SCRIPT}
 TimeoutStartSec=300
-StandardOutput=append:/var/log/nas-roms-ensure-deps.log
-StandardError=append:/var/log/nas-roms-ensure-deps.log
 
 [Install]
 WantedBy=multi-user.target
@@ -970,7 +779,7 @@ def _esc_unit(v: str) -> str:
 
 
 def mount_unit_content(nas_ip: str, s: dict, guest_smb: bool = False) -> str:
-    return f"""# Generated by {APP_TITLE} - do not edit manually.
+    return f"""# Generated by {APP_TITLE}
 [Unit]
 Description=EmuNAS Share: {_esc_unit(s['name'])} ({_esc_unit(remote_spec(nas_ip, s))})
 Wants=network-online.target {ENSURE_UNIT}
@@ -1000,14 +809,14 @@ WantedBy=multi-user.target
 
 
 # =============================================================================
-# Background Operations (first parameter is always `log` callback)
+# Background Worker Operations
 # =============================================================================
 def scan_network(log, steam_ip: str):
     base_ip = steam_ip if valid_ip(steam_ip or "") else local_ip()
     if not base_ip:
-        raise RuntimeError("No se pudo detectar la dirección IP de red local.")
+        raise RuntimeError("No se pudo detectar la red local.")
     net = ipaddress.IPv4Network(f"{base_ip}/24", strict=False)
-    log(f"Escaneando {net} en busca de servidores NFS (2049) y SMB (445)…")
+    log(f"Buscando NAS en la red {net}…")
 
     def probe(ip):
         ip_str = str(ip)
@@ -1028,9 +837,7 @@ def scan_network(log, steam_ip: str):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         names = list(ex.map(resolve_name, [f[0] for f in found]))
-    res = [{"ip": f[0], "nfs": f[1], "smb": f[2], "host": n} for f, n in zip(found, names)]
-    log(f"Servidores encontrados: {len(res)}")
-    return res
+    return [{"ip": f[0], "nfs": f[1], "smb": f[2], "host": n} for f, n in zip(found, names)]
 
 
 def ensure_deps(log, root: Root, protocols, force=False):
@@ -1043,21 +850,20 @@ def ensure_deps(log, root: Root, protocols, force=False):
     root.run(["systemctl", "enable", ENSURE_UNIT])
     missing = (not nfs_installed()) or ("smb" in protocols and not cifs_installed())
     if missing or force:
-        log("Instalando / verificando paquetes en SteamOS: " + ", ".join(pk) + "…")
+        log("Verificando e instalando soporte NAS en SteamOS (" + ", ".join(pk) + ")…")
         r = root.run([ENSURE_SCRIPT], timeout=900)
         if r.returncode != 0:
             raise RuntimeError(
                 "No se pudieron instalar los paquetes necesarios. Comprueba tu conexión a Internet.\n\n"
-                + (r.stdout + r.stderr)[-800:]
+                + (r.stdout + r.stderr)[-600:]
             )
     if not nfs_installed() or ("smb" in protocols and not cifs_installed()):
-        raise RuntimeError("Los paquetes cliente NFS/SMB siguen sin estar disponibles. Revisa la pestaña Registro.")
-    log("Dependencias del sistema listas.")
+        raise RuntimeError("Los paquetes cliente NFS/SMB siguen sin estar instalados.")
 
 
 def write_credentials(root: Root, user: str, password: str):
     if "\n" in user or "\n" in password:
-        raise RuntimeError("El usuario o la contraseña SMB no pueden contener saltos de línea.")
+        raise RuntimeError("El usuario o la contraseña no pueden contener saltos de línea.")
     root.write_file(CRED_FILE, f"username={user}\npassword={password}\n", "0600")
 
 
@@ -1073,28 +879,25 @@ def list_nfs_exports(log, root: Root, nas_ip: str):
     nas = nas_ip.strip()
     ensure_deps(log, root, {"nfs"})
     showmount = shutil.which("showmount") or ("/usr/sbin/showmount" if os.path.exists("/usr/sbin/showmount") else "showmount")
-    log(f"Consultando exportaciones NFS en {nas}…")
+    log(f"Consultando carpetas compartidas en {nas}…")
     r = sh([showmount, "-e", "--no-headers", nas], timeout=15)
     exports = [_parse_showmount_line(l) for l in r.stdout.splitlines() if _parse_showmount_line(l)]
     if exports:
         return exports
 
-    # Fallback for NFSv4-only servers where rpcbind/mountd (port 111/20048) is closed:
-    # Try mounting the NFSv4 pseudo-root '/' temporarily and listing its directories.
-    log("showmount no devolvió lista (¿servidor solo NFSv4?). Explorando raíz NFSv4…")
+    # Fallback: mount NFSv4 root '/' temporarily
     mp = MOUNT_BASE / ".explorar_root"
     mp.mkdir(parents=True, exist_ok=True)
     if is_net_mounted(mp):
         root.run(["umount", "-l", str(mp)])
     for v in ("4.2", "4.1", "4"):
-        rm = root.run(["mount", "-t", "nfs", "-o", f"ro,soft,timeo=80,retrans=2,vers={v},retry=0", f"{nas}:/", str(mp)], timeout=25)
+        rm = root.run(["mount", "-t", "nfs", "-o", f"ro,soft,timeo=80,retrans=2,vers={v},retry=0", f"{nas}:/", str(mp)], timeout=20)
         if rm.returncode == 0:
             try:
                 found = []
                 for e in sorted(os.scandir(mp), key=lambda x: x.name.lower()):
                     if e.is_dir(follow_symlinks=False) and not ignored_dir(e.name):
                         found.append("/" + e.name)
-                        # If it's /volume1 or /export, also list 1 level deeper
                         if re.match(r"^(volume\d+|export|share|mnt)$", e.name, re.I):
                             try:
                                 for sub in sorted(os.scandir(e.path), key=lambda x: x.name.lower()):
@@ -1112,30 +915,17 @@ def list_nfs_exports(log, root: Root, nas_ip: str):
                     pass
 
     raise RuntimeError(
-        "El NAS no ha devuelto la lista automática de carpetas NFS.\n\n"
-        "Puedes escribir la ruta directamente:\n"
-        "• UGREEN / Synology: /volume1/Emulation\n"
-        "• QNAP: /Emulation o /share/Emulation\n"
-        "• TrueNAS: /mnt/pool/Emulation\n"
-        "• OpenMediaVault: /export/Emulation\n\n"
-        + (r.stderr.strip() or "")
+        "El NAS no ha devuelto la lista automática de carpetas.\n"
+        "Escribe la ruta manualmente (ej. /volume1/Emulation en Synology/UGREEN o /Emulation en QNAP)."
     )
 
 
 def list_smb_shares(log, nas_ip: str, user: str, password: str):
     nas = nas_ip.strip()
     if not shutil.which("smbclient"):
-        raise RuntimeError(
-            "La utilidad opcional 'smbclient' no está instalada en el sistema.\n"
-            "Escribe directamente el nombre de la carpeta compartida (ej. Emulation) y pulsa "
-            "«Conectar al NAS y explorar contenido»."
-        )
+        raise RuntimeError("Escribe directamente el nombre de la carpeta compartida (ej. Emulation).")
     env = dict(os.environ, PASSWD=password or "")
-    cmd = ["smbclient", "-g", "-L", f"//{nas}"]
-    if user:
-        cmd += ["-U", user]
-    else:
-        cmd += ["-N"]
+    cmd = ["smbclient", "-g", "-L", f"//{nas}"] + (["-U", user] if user else ["-N"])
     r = sh(cmd, timeout=20, env=env)
     shares = [l.split("|")[1] for l in r.stdout.splitlines() if l.startswith("Disk|")]
     if not shares:
@@ -1168,20 +958,16 @@ def scan_tree(base: Path, max_entries=500) -> dict:
 
 
 def _nfs_path_candidates(raw_remote: str) -> list:
-    """Generates smart candidate export paths for Synology, UGREEN, QNAP, OMV, TrueNAS, and NFSv4 pseudo-roots."""
     r = raw_remote.strip().rstrip("/")
     if not r.startswith("/"):
         r = "/" + r
     cands = [r]
-
-    # If user/showmount gave /volume1/Foo, /export/Foo, /share/Foo -> also try /Foo (for NFSv4 fsid=0 roots)
     m = re.match(r"^/(?:volume\d+|export|share|mnt/[^/]+)/(.+)$", r)
     if m:
         short = "/" + m.group(1).lstrip("/")
         if short not in cands:
             cands.append(short)
     else:
-        # If user gave /Foo, also try common NAS volume prefixes
         bare = r.lstrip("/")
         for prefix in ("/volume1", "/export", "/share"):
             alt = f"{prefix}/{bare}"
@@ -1196,8 +982,8 @@ def probe_share(log, root: Root, cfg: dict, share: dict, smb_password: str):
     port = 2049 if share["protocol"] == "nfs" else 445
     if not port_open(nas, port, 2.0):
         raise RuntimeError(
-            f"El servidor NAS ({nas}) no responde en el puerto {port} ({PROTO_LABEL[share['protocol']]}).\n"
-            "Comprueba que el NAS esté encendido y que el servicio NFS/SMB esté habilitado."
+            f"El NAS ({nas}) no responde en el puerto {port} ({PROTO_LABEL[share['protocol']]}).\n"
+            "Comprueba que esté encendido y con el servicio NFS/SMB activo."
         )
     guest_smb = False
     if share["protocol"] == "smb":
@@ -1205,8 +991,9 @@ def probe_share(log, root: Root, cfg: dict, share: dict, smb_password: str):
             guest_smb = True
         elif smb_password:
             write_credentials(root, cfg["smb_user"], smb_password)
+            cfg["smb_password_saved"] = True
         elif root.run(["test", "-f", CRED_FILE]).returncode != 0:
-            raise RuntimeError("Introduce la contraseña SMB en el apartado de Credenciales SMB.")
+            raise RuntimeError("Introduce la contraseña SMB de tu NAS.")
 
     mp = MOUNT_BASE / ".explorar"
     mp.mkdir(parents=True, exist_ok=True)
@@ -1225,16 +1012,14 @@ def probe_share(log, root: Root, cfg: dict, share: dict, smb_password: str):
 
         for v in versions:
             ver_desc = f"v{v}" if v else "auto"
-            log(f"Probando {PROTO_LABEL[share['protocol']]} ({ver_desc}) → {spec}…")
+            log(f"Conectando con {spec} ({PROTO_LABEL[share['protocol']]} {ver_desc})…")
             opts = mount_options(test_share, v, probe=True, guest_smb=guest_smb)
-            r = root.run(["mount", "-t", fstype(share), "-o", opts, spec, str(mp)], timeout=45)
+            r = root.run(["mount", "-t", fstype(share), "-o", opts, spec, str(mp)], timeout=40)
             if r.returncode == 0:
                 used_vers = v
                 used_path = cand_path
                 break
             last_err = (r.stderr or r.stdout).strip()
-            short_err = last_err.splitlines()[-1] if last_err else "rechazado"
-            log(f"   ↳ No conectó con {ver_desc}: {short_err}")
         if used_vers is not None:
             break
 
@@ -1244,9 +1029,8 @@ def probe_share(log, root: Root, cfg: dict, share: dict, smb_password: str):
     try:
         if not os.access(mp, os.R_OK | os.X_OK):
             raise RuntimeError(
-                "Se ha conectado al NAS, pero tu usuario de SteamOS no tiene permisos de lectura en la carpeta.\n\n"
-                "En los ajustes NFS de tu NAS:\n"
-                "Cambia 'Squash' / 'Mapeo de usuarios' a «Asignar todos los usuarios a admin/root» (all_squash)."
+                "Conectado al NAS, pero sin permiso de lectura.\n"
+                "En los permisos NFS de tu NAS, selecciona Squash: «Asignar todos los usuarios a admin»."
             )
         tree = scan_tree(mp)
     finally:
@@ -1256,12 +1040,11 @@ def probe_share(log, root: Root, cfg: dict, share: dict, smb_password: str):
         except OSError:
             pass
 
-    log(f"✔ Conectado con {PROTO_LABEL[share['protocol']]} {('v' + used_vers) if used_vers else 'auto'} en {used_path}")
     return {"vers": used_vers, "remote": used_path, "tree": tree}
 
 
 def plan_links(cfg: dict) -> dict:
-    roms = Path(cfg["roms_path"]).expanduser()
+    roms = Path(cfg["roms_path"] or detect_roms_path()).expanduser()
     backup_root = roms.parent / "roms_backup_nas"
     plan, owner = {}, {}
     for s in cfg["shares"]:
@@ -1274,7 +1057,7 @@ def plan_links(cfg: dict) -> dict:
             items = [(t, src, t.parent / (t.name + ".backup-nas"), "folder", s["name"])]
         for link, target, backup, kind, label in items:
             if str(link) in plan:
-                raise RuntimeError(f"«{link.name}» está asignado en dos carpetas distintas: «{owner[str(link)]}» y «{s['name']}».")
+                raise RuntimeError(f"«{link.name}» está repetido en «{owner[str(link)]}» y «{s['name']}».")
             plan[str(link)] = {
                 "link": str(link),
                 "target": str(target),
@@ -1293,13 +1076,11 @@ def undo_link(rec: dict, log):
         b = Path(rec["backup"])
         if b.exists() or b.is_symlink():
             shutil.move(str(b), str(link))
-            log(f"Restaurada carpeta original: {link}")
         elif rec.get("kind") == "system":
             link.mkdir(parents=True, exist_ok=True)
 
 
 def _preserve_emudeck_metadata(local_dir: Path, nas_dir: Path):
-    """Copies EmuDeck's systeminfo.txt / metadata.txt into the NAS folder if missing there."""
     if not local_dir.is_dir() or local_dir.is_symlink():
         return
     for meta in ("systeminfo.txt", "metadata.txt"):
@@ -1336,14 +1117,12 @@ def apply_links(log, cfg: dict):
                     rec["backup"] = str(b)
                 b.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(link), str(b))
-                log(f"Copia de seguridad local: {link.name} → {b}")
             link.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(rec["target"], link)
             records.append(rec)
         except OSError as e:
             errors.append(f"{link.name}: {e}")
     cfg["links"] = records
-    log(f"Enlaces simbólicos configurados: {len(records)}")
     return errors
 
 
@@ -1357,8 +1136,8 @@ def check_symlinks(path: Path):
         test.unlink()
     except OSError:
         raise RuntimeError(
-            f"La unidad donde está {path} no permite enlaces simbólicos (¿tarjeta microSD en formato exFAT?).\n"
-            "Formatea la microSD en ext4 desde SteamOS o utiliza el almacenamiento interno."
+            f"La unidad {path} no admite enlaces simbólicos (¿microSD en exFAT?). "
+            "Formatéala en ext4 desde SteamOS o usa la memoria interna."
         )
 
 
@@ -1371,12 +1150,17 @@ def stop_units(root: Root, units: list):
         root.run(["systemctl", "stop"] + mounts)
 
 
-def trigger_and_verify_mount(s: dict, timeout_sec: int = 25) -> bool:
-    """Triggers systemd automount by accessing the directory and verifies that it is actually net-mounted."""
+def trigger_and_verify_mount(s: dict, timeout_sec: int = 20) -> bool:
+    """
+    Triggers systemd.automount by opening and listing the directory contents (not `ls -d`),
+    then verifies in /proc/mounts that the network filesystem is mounted.
+    """
     mp = share_mountpoint(s)
     src = share_source_dir(s)
-    sh(["ls", "-d", str(src)], timeout=timeout_sec)
-    # Give kernel/systemd a moment to finalize mount table entry
+    if is_net_mounted(mp):
+        return True
+    # Listing contents (without -d) forces kernel autofs4 to trigger the systemd .mount unit
+    sh(["ls", str(src)], timeout=timeout_sec)
     for _ in range(10):
         if is_net_mounted(mp):
             return True
@@ -1385,10 +1169,12 @@ def trigger_and_verify_mount(s: dict, timeout_sec: int = 25) -> bool:
     return is_net_mounted(mp)
 
 
-def apply_config(log, root: Root, cfg: dict, smb_password: str, force_deps: bool = False):
+def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_deps: bool = False):
+    if not cfg.get("roms_path"):
+        cfg["roms_path"] = detect_roms_path()
     shares = cfg["shares"]
     if shares and not valid_host(cfg["nas_ip"]):
-        raise RuntimeError("Introduce una IP o hostname de NAS válido.")
+        raise RuntimeError("Introduce una IP o nombre de NAS válido.")
     if any(s["mode"] == "systems" for s in shares):
         check_symlinks(Path(cfg["roms_path"]).expanduser())
     plan_links(cfg)
@@ -1402,10 +1188,9 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str, force_deps: bool
             write_credentials(root, cfg["smb_user"], smb_password)
             cfg["smb_password_saved"] = True
         elif root.run(["test", "-f", CRED_FILE]).returncode != 0:
-            raise RuntimeError("Falta la contraseña SMB en el apartado de Credenciales SMB.")
+            raise RuntimeError("Falta la contraseña SMB de tu NAS.")
 
-    log("Configurando unidades de automontaje en systemd…")
-    # Limpiar posibles servicios heredados de versiones beta anteriores
+    log("Activando montaje automático en el sistema…")
     root.run(["systemctl", "disable", "--now", "nas-roms-ensure-nfs.service"])
     root.run(["rm", "-f", f"{UNIT_DIR}/nas-roms-ensure-nfs.service", f"{SYS_DIR}/ensure-nfs.sh"])
 
@@ -1432,12 +1217,11 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str, force_deps: bool
             root.run_ok(["systemctl", "enable", "--now", u])
     cfg["installed_units"] = new_units
 
-    log("Verificando el montaje de las carpetas del NAS…")
+    log("Conectando carpetas y sincronizando enlaces con EmuDeck…")
     results = []
     for s in shares:
-        ok = trigger_and_verify_mount(s, timeout_sec=30)
+        ok = trigger_and_verify_mount(s, timeout_sec=25)
         results.append((s["name"], ok))
-        log(f"  • {s['name']}: {'✔ MONTADA' if ok else '✘ NO RESPONDE'}")
 
     errors = apply_links(log, cfg)
     save_cfg(cfg)
@@ -1445,7 +1229,7 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str, force_deps: bool
 
 
 def repair(log, root: Root, cfg: dict):
-    log("Iniciando reparación completa (paquetes SteamOS, servicios systemd y enlaces)…")
+    log("Reparando soporte NAS de SteamOS y reactivando carpetas…")
     return apply_config(log, root, cfg, None, force_deps=True)
 
 
@@ -1459,20 +1243,19 @@ def uninstall(log, root: Root, cfg: dict, purge_app: bool = False):
             root.run(["umount", "-l", str(share_mountpoint(s))])
     for u in cfg.get("installed_units", []):
         root.run(["rm", "-f", f"{UNIT_DIR}/{u}"])
-    root.run(["systemctl", "disable", ENSURE_UNIT])
-    root.run(["rm", "-f", f"{UNIT_DIR}/{ENSURE_UNIT}"])
+    root.run(["systemctl", "disable", "--now", ENSURE_UNIT, "nas-roms-ensure-nfs.service"])
+    root.run(["rm", "-f", f"{UNIT_DIR}/{ENSURE_UNIT}", f"{UNIT_DIR}/nas-roms-ensure-nfs.service"])
     root.run(["rm", "-rf", SYS_DIR])
     root.run(["systemctl", "daemon-reload"])
     cfg["installed_units"] = []
     cfg["smb_password_saved"] = False
-    save_cfg(cfg)
     for s in cfg["shares"]:
         try:
             share_mountpoint(s).rmdir()
         except OSError:
             pass
     if purge_app:
-        log("Eliminando accesos directos y datos de la aplicación…")
+        log("Eliminando aplicación, iconos y datos de configuración…")
         apps_dir = HOME / ".local" / "share" / "applications"
         desk_dir = Path(sh(["xdg-user-dir", "DESKTOP"]).stdout.strip() or str(HOME / "Desktop"))
         for p in (
@@ -1487,20 +1270,21 @@ def uninstall(log, root: Root, cfg: dict, purge_app: bool = False):
                 pass
         shutil.rmtree(CONF_DIR, ignore_errors=True)
         shutil.rmtree(HOME / ".local" / "share" / "nas-roms", ignore_errors=True)
-    log("Desinstalación completada. Tus carpetas locales originales han sido restauradas.")
+    else:
+        cfg["shares"] = []
+        save_cfg(cfg)
     return purge_app
 
 
 def get_status(log, cfg: dict):
+    protos = protocols_in(cfg)
     st = {
         "nfs": nfs_installed(),
         "cifs": cifs_installed(),
-        "protocols": protocols_in(cfg),
+        "protocols": protos,
         "nas": None,
-        "ensure": unit_enabled(ENSURE_UNIT),
         "shares": {},
-        "links_ok": 0,
-        "links_total": len(cfg.get("links", [])),
+        "deps_missing": ("nfs" in protos and not nfs_installed()) or ("smb" in protos and not cifs_installed()),
     }
     host = cfg.get("nas_ip", "").strip()
     if valid_host(host):
@@ -1508,124 +1292,17 @@ def get_status(log, cfg: dict):
     installed = set(cfg.get("installed_units", []))
     for s in cfg["shares"]:
         mp = share_mountpoint(s)
-        try:
-            au = unit_name(mp, "automount")
-        except RuntimeError:
-            au = ""
-        applied = au in installed
+        au = unit_name(mp, "automount")
+        applied = au in installed or Path(f"{UNIT_DIR}/{au}").exists()
         mounted = False
         if applied and st["nas"]:
             mounted = trigger_and_verify_mount(s, timeout_sec=12)
-        st["shares"][s["id"]] = {"applied": applied, "enabled": bool(au) and unit_enabled(au), "mounted": mounted}
-    st["links_ok"] = sum(1 for r in cfg.get("links", []) if Path(r["link"]).is_symlink() and Path(r["link"]).exists())
+        st["shares"][s["id"]] = {"applied": applied, "mounted": mounted}
     return st
 
 
 # =============================================================================
-# Interactive NAS Guides (Multi-brand)
-# =============================================================================
-def build_nas_guide_html(brand: str, lip: str) -> str:
-    ip_display = lip or "192.168.1.X"
-    parts = ip_display.split(".")
-    subnet = f"{parts[0]}.{parts[1]}.{parts[2]}.0/24" if len(parts) == 4 and valid_ip(ip_display) else "192.168.1.0/24"
-
-    guides = {
-        "ugreen": (
-            "UGREEN NAS (UGOS Pro)",
-            "/volume1/Emulation",
-            [
-                "Abre <b>Panel de control → Servicios de archivos → NFS</b> y activa el servicio NFS.",
-                "Ve a <b>Carpetas compartidas</b>, edita tu carpeta de ROMs (ej. <code>Emulation</code>) y entra en la pestaña <b>Permisos NFS → Añadir</b>.",
-                f"En <b>Host / IP</b> escribe <code>{ip_display}</code> (o toda tu red local <code>{subnet}</code>).",
-                "En <b>Permisos</b> selecciona <b>Lectura y Escritura (Read/Write)</b>.",
-                "En <b>Squash (Mapeo)</b> elige <b>Asignar todos los usuarios a admin</b> (all_squash) y guarda.",
-            ],
-        ),
-        "synology": (
-            "Synology (DSM 7 / DSM 6)",
-            "/volume1/Emulation",
-            [
-                "Ve a <b>Panel de control → Servicios de archivos → NFS</b> y marca <b>Habilitar servicio NFS</b> (puedes activar soporte NFSv4.1).",
-                "Ve a <b>Panel de control → Carpeta compartida</b>, selecciona tu carpeta de ROMs y pulsa <b>Editar → Permisos NFS → Crear</b>.",
-                f"En <b>Nombre de host o IP</b> introduce <code>{ip_display}</code> (o <code>{subnet}</code>).",
-                "En <b>Privilegio</b> elige <b>Lectura/Escritura</b>.",
-                "En <b>Squash</b> selecciona <b>Asignar todos los usuarios a admin</b> y marca <i>Permitir conexiones desde puertos no privilegiados</i>.",
-            ],
-        ),
-        "qnap": (
-            "QNAP (QTS / QuTS hero)",
-            "/Emulation  o  /share/Emulation",
-            [
-                "Abre <b>Panel de control → Servicios de red y archivos → Win/Mac/NFS/WebDAV → Servicio NFS</b> y actívalo (NFSv3 y/o NFSv4).",
-                "Ve a <b>Panel de control → Privilegio → Carpetas compartidas</b> y pulsa el icono de <b>Editar permisos de carpeta compartida</b> en tu carpeta de ROMs.",
-                "Cambia el desplegable superior de tipo de permiso a <b>Acceso al host NFS</b>.",
-                f"Marca <b>Derecho de acceso</b>, añade <code>{ip_display}</code> (o <code>{subnet}</code>) con permiso <b>Lectura/Escritura</b>.",
-                "En <b>Squash</b> elige <b>Squash todos los usuarios</b> con usuario anónimo <code>admin</code> y pulsa Aplicar.",
-            ],
-        ),
-        "truenas": (
-            "TrueNAS (SCALE / CORE)",
-            "/mnt/tank/Emulation",
-            [
-                "Ve a <b>Shares → UNIX (NFS) Shares → Add</b> y selecciona tu dataset de ROMs (ej. <code>/mnt/pool/Emulation</code>).",
-                f"En <b>Networks</b> añade <code>{subnet}</code> o en <b>Hosts</b> añade <code>{ip_display}</code>.",
-                "Abre <b>Advanced Options</b> y en <b>Mapall User</b> selecciona <code>root</code> (o el propietario de tus archivos) y en <b>Mapall Group</b> selecciona <code>wheel</code> / <code>builtin_administrators</code>.",
-                "Guarda y asegúrate de que el servicio <b>NFS</b> está en estado <i>Running</i> y con la casilla <i>Start Automatically</i> activada.",
-            ],
-        ),
-        "unraid": (
-            "Unraid",
-            "/mnt/user/Emulation",
-            [
-                "Ve a <b>Settings → NFS</b> y pon <b>Enable NFS: Yes</b>.",
-                "Ve a la pestaña <b>Shares</b>, entra en tu share de ROMs (ej. <code>Emulation</code>) y baja hasta <b>NFS Security Settings</b>.",
-                "Si eliges <b>Security: Public</b>, ya está listo para montar.",
-                f"Si eliges <b>Security: Private</b>, en <b>Rule</b> escribe: <code>{ip_display}(sec=sys,rw,insecure,anongid=100,anonuid=99,all_squash)</code>.",
-            ],
-        ),
-        "omv": (
-            "OpenMediaVault (OMV)",
-            "/export/Emulation",
-            [
-                "Ve a <b>Servicios → NFS → Configuración</b> y marca <b>Habilitado</b>.",
-                "En <b>Servicios → NFS → Recursos compartidos → Crear</b>, elige tu carpeta compartida.",
-                f"En <b>Cliente</b> escribe <code>{ip_display}</code> o <code>{subnet}</code> con privilegio <b>Lectura/Escritura</b>.",
-                "En <b>Opciones extra</b> deja: <code>subtree_check,insecure,all_squash,anonuid=1000,anongid=100</code> y aplica los cambios.",
-            ],
-        ),
-        "smb": (
-            "Cualquier NAS o PC por SMB / Samba (Windows, macOS, CasaOS, etc.)",
-            "Emulation",
-            [
-                "Comparte la carpeta por red (SMB/CIFS) en tu NAS o PC con permisos de lectura y escritura para tu usuario.",
-                "En la pestaña <b>1 · Configuración y Carpetas</b> de esta app, rellena tu <b>Usuario SMB</b> y <b>Contraseña SMB</b>.",
-                "Al añadir la carpeta en EmuNAS, selecciona el protocolo <b>SMB / CIFS</b> y escribe el nombre del recurso compartido (ej. <code>Emulation</code>).",
-            ],
-        ),
-    }
-
-    title, example_path, steps = guides.get(brand, guides["ugreen"])
-    steps_html = "".join(f"<li style='margin-bottom:8px;'>{s}</li>" for s in steps)
-    return f"""
-    <div style='line-height:1.55; color:#e2e8f0;'>
-        <h3 style='color:#38bdf8; margin-top:0;'>{title}</h3>
-        <p style='color:#94a3b8;'>
-            IP detectada de tu dispositivo: <b style='color:#22c55e;'>{ip_display}</b> &nbsp;|&nbsp;
-            Subred local: <b style='color:#38bdf8;'>{subnet}</b> &nbsp;|&nbsp;
-            Ruta típica: <code>{example_path}</code>
-        </p>
-        <ol style='padding-left:20px;'>{steps_html}</ol>
-        <p style='color:#94a3b8; font-size:12px; margin-top:14px;'>
-            💡 <b>Consejo sobre routers (Eero, Asus, UniFi, etc.):</b> Es recomendable fijar una reserva DHCP (IP fija)
-            para tu NAS y para tu consola en la app de tu router. <b>Nunca abras ni reenvíes puertos (Port Forwarding)</b>
-            hacia Internet: todo funciona de forma privada dentro de tu red local.
-        </p>
-    </div>
-    """
-
-
-# =============================================================================
-# Qt GUI Classes (Loaded when running in GUI mode)
+# Qt Minimalist GUI + Guided Setup Wizard
 # =============================================================================
 if QtWidgets is not None:
 
@@ -1645,313 +1322,380 @@ if QtWidgets is not None:
                 write_log(traceback.format_exc())
                 self.fail.emit(str(e))
 
-    def make_card() -> QtWidgets.QFrame:
-        f = QtWidgets.QFrame()
-        f.setObjectName("Card")
-        return f
+    class SetupWizard(QtWidgets.QDialog):
+        """
+        Clean 3-step Guided Wizard to configure the NAS connection and pick folders/consoles.
+        Keeps all technical settings out of the main window.
+        """
 
-    class NasPickerDialog(QtWidgets.QDialog):
-        """Modern visual dialog to choose a discovered NAS on the LAN."""
-
-        def __init__(self, parent, found: list):
-            super().__init__(parent)
-            self.setWindowTitle("Servidores NAS encontrados en tu red")
-            self.resize(520, 340)
-            self.selected_ip = ""
-
-            lay = QtWidgets.QVBoxLayout(self)
-            lbl = QtWidgets.QLabel("Haz doble clic o selecciona tu servidor NAS de la lista:")
-            lbl.setObjectName("CardSub")
-            lay.addWidget(lbl)
-
-            self.listw = QtWidgets.QListWidget()
-            for f in found:
-                protos = " · ".join(p for p, ok in (("NFS", f["nfs"]), ("SMB", f["smb"])) if ok)
-                host = f" ({f['host']})" if f.get("host") else ""
-                item = QtWidgets.QListWidgetItem(f"🖥   {f['ip']}{host}     [{protos}]")
-                item.setData(Qt.ItemDataRole.UserRole, f["ip"])
-                self.listw.addItem(item)
-            if self.listw.count():
-                self.listw.setCurrentRow(0)
-            self.listw.itemDoubleClicked.connect(self.accept)
-            lay.addWidget(self.listw, 1)
-
-            bb = QtWidgets.QDialogButtonBox(
-                QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel
-            )
-            bb.accepted.connect(self.accept)
-            bb.rejected.connect(self.reject)
-            lay.addWidget(bb)
-
-        def accept(self):
-            it = self.listw.currentItem()
-            if it:
-                self.selected_ip = it.data(Qt.ItemDataRole.UserRole)
-            super().accept()
-
-    class ShareDialog(QtWidgets.QDialog):
-        def __init__(self, main, share=None):
+        def __init__(self, main, edit_share=None):
             super().__init__(main)
             self.main = main
-            self.tr_map = STRINGS[main.cfg.get("lang", "es")]
-            self.is_new = share is None
-            self.share = copy.deepcopy(share) if share else new_share(proto="nfs")
+            self.setWindowIcon(main.app_icon)
+            self.is_edit = edit_share is not None
+            self.share = copy.deepcopy(edit_share) if edit_share else new_share(proto="nfs")
             self.tree = {}
-            self.setWindowTitle(
-                self.tr_map["dlg_new_title"] if self.is_new else self.tr_map["dlg_edit_title"].format(name=self.share["name"])
+            self.smb_pass_value = ""
+
+            self.setWindowTitle("Editar carpeta sincronizada" if self.is_edit else "Configurar carpeta del NAS")
+            self.resize(620, 520)
+
+            root_lay = QtWidgets.QVBoxLayout(self)
+            root_lay.setContentsMargins(24, 22, 24, 20)
+            root_lay.setSpacing(16)
+
+            # Step indicator header
+            self.lbl_step = QtWidgets.QLabel()
+            self.lbl_step.setStyleSheet("color:#3b82f6; font-weight:700; font-size:12px; letter-spacing:0.5px;")
+            self.lbl_title = QtWidgets.QLabel()
+            self.lbl_title.setObjectName("SectionTitle")
+            self.lbl_sub = QtWidgets.QLabel()
+            self.lbl_sub.setObjectName("Muted")
+            self.lbl_sub.setWordWrap(True)
+
+            hdr = QtWidgets.QVBoxLayout()
+            hdr.setSpacing(4)
+            hdr.addWidget(self.lbl_step)
+            hdr.addWidget(self.lbl_title)
+            hdr.addWidget(self.lbl_sub)
+            root_lay.addLayout(hdr)
+
+            # Stacked pages (Step 1, Step 2, Step 3)
+            self.stack = QtWidgets.QStackedWidget()
+            self.stack.addWidget(self._build_step1_nas())
+            self.stack.addWidget(self._build_step2_folder())
+            self.stack.addWidget(self._build_step3_systems())
+            root_lay.addWidget(self.stack, 1)
+
+            # Navigation footer
+            nav = QtWidgets.QHBoxLayout()
+            self.b_cancel = QtWidgets.QPushButton("Cancelar")
+            self.b_cancel.setObjectName("SubtleBtn")
+            self.b_cancel.clicked.connect(self.reject)
+
+            self.b_back = QtWidgets.QPushButton("← Atrás")
+            self.b_back.clicked.connect(self.go_back)
+
+            self.b_next = QtWidgets.QPushButton("Siguiente →")
+            self.b_next.setObjectName("PrimaryBtn")
+            self.b_next.clicked.connect(self.go_next)
+
+            nav.addWidget(self.b_cancel)
+            nav.addStretch()
+            nav.addWidget(self.b_back)
+            nav.addWidget(self.b_next)
+            root_lay.addLayout(nav)
+
+            # If NAS IP is already known and we are editing or adding another share, we can still start at step 1
+            # pre-filled, or if editing an existing share, jump to step 1 with values loaded.
+            self.set_step(0)
+
+        # ---- Step 1: NAS Connection
+        def _build_step1_nas(self):
+            w = QtWidgets.QWidget()
+            lay = QtWidgets.QVBoxLayout(w)
+            lay.setContentsMargins(0, 8, 0, 0)
+            lay.setSpacing(14)
+
+            card = QtWidgets.QFrame()
+            card.setObjectName("Card")
+            fl = QtWidgets.QVBoxLayout(card)
+            fl.setContentsMargins(18, 18, 18, 18)
+            fl.setSpacing(12)
+
+            lbl_ip = QtWidgets.QLabel("Dirección IP o nombre de tu NAS:")
+            lbl_ip.setStyleSheet("font-weight:600;")
+            fl.addWidget(lbl_ip)
+
+            r_ip = QtWidgets.QHBoxLayout()
+            self.nas_edit = QtWidgets.QLineEdit(self.main.cfg.get("nas_ip", ""))
+            self.nas_edit.setPlaceholderText("Ej. 192.168.1.50")
+            b_scan = QtWidgets.QPushButton("Buscar en la red")
+            b_scan.clicked.connect(self.scan_nas)
+            r_ip.addWidget(self.nas_edit, 1)
+            r_ip.addWidget(b_scan)
+            fl.addLayout(r_ip)
+
+            lbl_proto = QtWidgets.QLabel("Modo de conexión:")
+            lbl_proto.setStyleSheet("font-weight:600; margin-top:6px;")
+            fl.addWidget(lbl_proto)
+
+            self.r_nfs = QtWidgets.QRadioButton("NFS (Recomendado — más rápido, sin contraseñas)")
+            self.r_smb = QtWidgets.QRadioButton("SMB / Samba (Con usuario y contraseña del NAS)")
+            if self.share.get("protocol") == "smb":
+                self.r_smb.setChecked(True)
+            else:
+                self.r_nfs.setChecked(True)
+            self.r_nfs.toggled.connect(self._toggle_proto_box)
+            fl.addWidget(self.r_nfs)
+            fl.addWidget(self.r_smb)
+
+            # NFS helper box
+            self.nfs_info_box = QtWidgets.QFrame()
+            self.nfs_info_box.setStyleSheet("background-color:#101722; border:1px solid #1f2d40; border-radius:8px; padding:6px;")
+            n_lay = QtWidgets.QHBoxLayout(self.nfs_info_box)
+            lip = local_ip() or "192.168.1.X"
+            n_lbl = QtWidgets.QLabel(
+                f"En los <b>Permisos NFS</b> de tu NAS, autoriza la IP de esta consola: <b style='color:#60a5fa;'>{lip}</b>"
             )
-            self.resize(680, 720)
+            n_lbl.setWordWrap(True)
+            b_copy = QtWidgets.QPushButton("Copiar IP")
+            b_copy.setObjectName("SubtleBtn")
+            b_copy.clicked.connect(lambda: QtGui.QGuiApplication.clipboard().setText(lip))
+            n_lay.addWidget(n_lbl, 1)
+            n_lay.addWidget(b_copy)
+            fl.addWidget(self.nfs_info_box)
 
-            lay = QtWidgets.QVBoxLayout(self)
-            lay.setSpacing(12)
+            # SMB credentials box (hidden when NFS is selected)
+            self.smb_box = QtWidgets.QWidget()
+            s_lay = QtWidgets.QFormLayout(self.smb_box)
+            s_lay.setContentsMargins(0, 4, 0, 0)
+            self.smb_user = QtWidgets.QLineEdit(self.main.cfg.get("smb_user", ""))
+            self.smb_user.setPlaceholderText("Usuario del NAS")
+            self.smb_pass = QtWidgets.QLineEdit()
+            self.smb_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+            self.smb_pass.setPlaceholderText(
+                "•••••• (guardada)" if self.main.cfg.get("smb_password_saved") else "Contraseña del NAS"
+            )
+            s_lay.addRow("Usuario:", self.smb_user)
+            s_lay.addRow("Contraseña:", self.smb_pass)
+            fl.addWidget(self.smb_box)
 
-            # Top card: Share connection details
-            conn_card = make_card()
-            form = QtWidgets.QFormLayout(conn_card)
-            form.setContentsMargins(16, 16, 16, 16)
-            form.setVerticalSpacing(10)
+            lay.addWidget(card)
+            lay.addStretch()
+            self._toggle_proto_box()
+            return w
 
-            self.name = QtWidgets.QLineEdit(self.share["name"])
-            form.addRow(self.tr_map["dlg_lbl_name"], self.name)
+        # ---- Step 2: NAS Folder & EmuDeck path
+        def _build_step2_folder(self):
+            w = QtWidgets.QWidget()
+            lay = QtWidgets.QVBoxLayout(w)
+            lay.setContentsMargins(0, 8, 0, 0)
+            lay.setSpacing(14)
 
-            self.proto = QtWidgets.QComboBox()
-            self.proto.addItem(self.tr_map["dlg_proto_nfs"], "nfs")
-            self.proto.addItem(self.tr_map["dlg_proto_smb"], "smb")
-            self.proto.setCurrentIndex(0 if self.share["protocol"] == "nfs" else 1)
-            form.addRow(self.tr_map["dlg_lbl_proto"], self.proto)
+            card = QtWidgets.QFrame()
+            card.setObjectName("Card")
+            fl = QtWidgets.QVBoxLayout(card)
+            fl.setContentsMargins(18, 18, 18, 18)
+            fl.setSpacing(12)
 
-            row = QtWidgets.QHBoxLayout()
-            self.remote = QtWidgets.QComboBox()
-            self.remote.setEditable(True)
-            self.remote.setCurrentText(self.share["remote"])
-            self.remote.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-            b_list = QtWidgets.QPushButton(self.tr_map["dlg_btn_list"])
-            b_list.clicked.connect(self.list_remote)
-            row.addWidget(self.remote, 1)
-            row.addWidget(b_list)
-            form.addRow(self.tr_map["dlg_lbl_remote"], row)
+            lbl_sh = QtWidgets.QLabel("Carpeta compartida en el NAS:")
+            lbl_sh.setStyleSheet("font-weight:600;")
+            fl.addWidget(lbl_sh)
 
-            self.remote_hint = QtWidgets.QLabel()
-            self.remote_hint.setObjectName("CardSub")
-            self.remote_hint.setWordWrap(True)
-            form.addRow("", self.remote_hint)
+            r_rem = QtWidgets.QHBoxLayout()
+            self.remote_combo = QtWidgets.QComboBox()
+            self.remote_combo.setEditable(True)
+            self.remote_combo.setCurrentText(self.share.get("remote", ""))
+            b_list = QtWidgets.QPushButton("Buscar carpetas")
+            b_list.clicked.connect(self.fetch_exports)
+            r_rem.addWidget(self.remote_combo, 1)
+            r_rem.addWidget(b_list)
+            fl.addLayout(r_rem)
 
-            exp_row = QtWidgets.QHBoxLayout()
-            self.b_explore = QtWidgets.QPushButton(self.tr_map["dlg_btn_explore"])
-            self.b_explore.setObjectName("AccentBtn")
-            self.b_explore.clicked.connect(self.explore)
-            self.conn_badge = QtWidgets.QLabel("")
-            self.conn_badge.setStyleSheet("color:#22c55e; font-weight:600;")
-            exp_row.addWidget(self.b_explore)
-            exp_row.addWidget(self.conn_badge, 1)
-            form.addRow("", exp_row)
+            lbl_name = QtWidgets.QLabel("Nombre para identificarla:")
+            lbl_name.setStyleSheet("font-weight:600; margin-top:4px;")
+            fl.addWidget(lbl_name)
+            self.name_edit = QtWidgets.QLineEdit(self.share.get("name", "Emulation"))
+            fl.addWidget(self.name_edit)
 
-            self.subdir = QtWidgets.QComboBox()
-            self.subdir.setEditable(True)
-            self.subdir.setCurrentText(self.share.get("subdir") or ".")
-            self.subdir.currentTextChanged.connect(lambda _: self.fill_systems())
-            form.addRow(self.tr_map["dlg_lbl_subdir"], self.subdir)
-            lay.addWidget(conn_card)
+            lbl_roms = QtWidgets.QLabel("Carpeta de ROMs de EmuDeck en esta consola:")
+            lbl_roms.setStyleSheet("font-weight:600; margin-top:4px;")
+            fl.addWidget(lbl_roms)
 
-            # Integration Mode Card
-            box = QtWidgets.QGroupBox(self.tr_map["dlg_mode_group"])
-            bl = QtWidgets.QVBoxLayout(box)
-            self.m_systems = QtWidgets.QRadioButton(self.tr_map["dlg_mode_sys"])
-            self.m_folder = QtWidgets.QRadioButton(self.tr_map["dlg_mode_fld"])
-            self.m_mount = QtWidgets.QRadioButton(self.tr_map["dlg_mode_mnt"])
-            for w in (self.m_systems, self.m_folder, self.m_mount):
-                bl.addWidget(w)
-                w.toggled.connect(self.update_mode)
-            trow = QtWidgets.QHBoxLayout()
-            self.target = QtWidgets.QLineEdit(self.share.get("target", ""))
-            self.target.setPlaceholderText(str(HOME / "Emulation" / "bios"))
-            b_t = QtWidgets.QPushButton("…")
-            b_t.setFixedWidth(38)
-            b_t.clicked.connect(self.pick_target)
-            trow.addWidget(self.target)
-            trow.addWidget(b_t)
-            bl.addLayout(trow)
-            lay.addWidget(box)
+            r_roms = QtWidgets.QHBoxLayout()
+            self.roms_edit = QtWidgets.QLineEdit(self.main.cfg.get("roms_path") or detect_roms_path())
+            b_pick = QtWidgets.QPushButton("Cambiar…")
+            b_pick.setObjectName("SubtleBtn")
+            b_pick.clicked.connect(self.pick_roms_dir)
+            r_roms.addWidget(self.roms_edit, 1)
+            r_roms.addWidget(b_pick)
+            fl.addLayout(r_roms)
 
-            # Systems selection Card with live search filter
-            self.sys_box = QtWidgets.QGroupBox(self.tr_map["dlg_sys_group"])
-            sl = QtWidgets.QVBoxLayout(self.sys_box)
+            lay.addWidget(card)
+            lay.addStretch()
+            return w
 
-            filter_row = QtWidgets.QHBoxLayout()
+        # ---- Step 3: Subfolder & Consoles Selection
+        def _build_step3_systems(self):
+            w = QtWidgets.QWidget()
+            lay = QtWidgets.QVBoxLayout(w)
+            lay.setContentsMargins(0, 4, 0, 0)
+            lay.setSpacing(10)
+
+            sub_row = QtWidgets.QHBoxLayout()
+            sub_lbl = QtWidgets.QLabel("Subcarpeta donde están las consolas:")
+            sub_lbl.setStyleSheet("font-weight:600;")
+            self.subdir_combo = QtWidgets.QComboBox()
+            self.subdir_combo.setEditable(True)
+            self.subdir_combo.currentTextChanged.connect(lambda _: self.populate_systems())
+            sub_row.addWidget(sub_lbl)
+            sub_row.addWidget(self.subdir_combo, 1)
+            lay.addLayout(sub_row)
+
+            flt_row = QtWidgets.QHBoxLayout()
             self.filter_edit = QtWidgets.QLineEdit()
-            self.filter_edit.setPlaceholderText(self.tr_map["dlg_filter_ph"])
-            self.filter_edit.textChanged.connect(self.apply_filter)
-            filter_row.addWidget(self.filter_edit, 1)
-
-            b_emu = QtWidgets.QPushButton(self.tr_map["dlg_btn_emudeck"])
-            b_emu.clicked.connect(self.check_only_emudeck)
-            b_all = QtWidgets.QPushButton(self.tr_map["dlg_btn_all"])
-            b_all.clicked.connect(lambda: self.check_all(True))
-            b_none = QtWidgets.QPushButton(self.tr_map["dlg_btn_none"])
-            b_none.clicked.connect(lambda: self.check_all(False))
-            filter_row.addWidget(b_emu)
-            filter_row.addWidget(b_all)
-            filter_row.addWidget(b_none)
-            sl.addLayout(filter_row)
+            self.filter_edit.setPlaceholderText("Filtrar consolas (ej. switch, ps2, gc, snes…)")
+            self.filter_edit.textChanged.connect(self.filter_systems)
+            b_all = QtWidgets.QPushButton("Todas")
+            b_all.setObjectName("SubtleBtn")
+            b_all.clicked.connect(lambda: self.mark_all(True))
+            b_none = QtWidgets.QPushButton("Ninguna")
+            b_none.setObjectName("SubtleBtn")
+            b_none.clicked.connect(lambda: self.mark_all(False))
+            flt_row.addWidget(self.filter_edit, 1)
+            flt_row.addWidget(b_all)
+            flt_row.addWidget(b_none)
+            lay.addLayout(flt_row)
 
             self.sys_list = QtWidgets.QListWidget()
-            self.sys_list.setAlternatingRowColors(True)
-            sl.addWidget(self.sys_list, 1)
+            lay.addWidget(self.sys_list, 1)
+            return w
 
-            self.sys_info = QtWidgets.QLabel(self.tr_map["dlg_sys_hint"])
-            self.sys_info.setObjectName("CardSub")
-            sl.addWidget(self.sys_info)
-            lay.addWidget(self.sys_box, 1)
+        # ---- Wizard Logic
+        def _toggle_proto_box(self):
+            is_nfs = self.r_nfs.isChecked()
+            self.nfs_info_box.setVisible(is_nfs)
+            self.smb_box.setVisible(not is_nfs)
 
-            # Dialog buttons
-            btn_row = QtWidgets.QHBoxLayout()
-            btn_row.addStretch()
-            b_cancel = QtWidgets.QPushButton(self.tr_map["dlg_cancel"])
-            b_cancel.clicked.connect(self.reject)
-            b_ok = QtWidgets.QPushButton(self.tr_map["dlg_accept"])
-            b_ok.setObjectName("PrimaryBtn")
-            b_ok.clicked.connect(self.on_accept)
-            btn_row.addWidget(b_cancel)
-            btn_row.addWidget(b_ok)
-            lay.addLayout(btn_row)
+        def current_proto(self) -> str:
+            return "nfs" if self.r_nfs.isChecked() else "smb"
 
-            {"systems": self.m_systems, "folder": self.m_folder, "mount": self.m_mount}[self.share["mode"]].setChecked(True)
-            self.proto.currentIndexChanged.connect(self.update_hint)
-            self.update_hint()
-            self.update_mode()
-            self.fill_systems()
+        def set_step(self, idx: int):
+            self.stack.setCurrentIndex(idx)
+            self.b_back.setVisible(idx > 0)
+            if idx == 0:
+                self.lbl_step.setText("PASO 1 DE 3")
+                self.lbl_title.setText("Conectar con tu NAS")
+                self.lbl_sub.setText("Indica la dirección IP de tu NAS en la red local.")
+                self.b_next.setText("Siguiente →")
+            elif idx == 1:
+                self.lbl_step.setText("PASO 2 DE 3")
+                self.lbl_title.setText("Elegir carpeta del NAS")
+                self.lbl_sub.setText("Selecciona qué carpeta compartida de tu NAS contiene los juegos.")
+                self.b_next.setText("Conectar y ver consolas →")
+                if not self.remote_combo.currentText().strip():
+                    QtCore.QTimer.singleShot(100, self.fetch_exports)
+            elif idx == 2:
+                self.lbl_step.setText("PASO 3 DE 3")
+                self.lbl_title.setText("Consolas a sincronizar")
+                self.lbl_sub.setText("Marca las consolas que quieres enlazar en EmuDeck. Tus carpetas locales se respaldarán sin borrar nada.")
+                self.b_next.setText("Guardar y Sincronizar")
 
-        def current_proto(self):
-            return self.proto.currentData()
+        def go_back(self):
+            idx = self.stack.currentIndex()
+            if idx > 0:
+                self.set_step(idx - 1)
 
-        def update_hint(self):
-            if self.current_proto() == "nfs":
-                self.remote_hint.setText(
-                    "Ejemplos NFS:  /volume1/Emulation (Synology / UGREEN)  ·  /Emulation (QNAP)  ·  "
-                    "/mnt/pool/Emulation (TrueNAS)  ·  /export/Emulation (OMV)"
+        def go_next(self):
+            idx = self.stack.currentIndex()
+            if idx == 0:
+                host = self.nas_edit.text().strip()
+                if not valid_host(host):
+                    QtWidgets.QMessageBox.warning(self, APP_TITLE, "Introduce una IP válida para el NAS (ej. 192.168.1.50).")
+                    return
+                self.main.cfg["nas_ip"] = host
+                self.main.cfg["smb_user"] = self.smb_user.text().strip()
+                self.smb_pass_value = self.smb_pass.text()
+                self.share["protocol"] = self.current_proto()
+                self.set_step(1)
+            elif idx == 1:
+                rem = self.remote_combo.currentText().strip()
+                if not rem:
+                    QtWidgets.QMessageBox.warning(self, APP_TITLE, "Selecciona o escribe la carpeta compartida del NAS.")
+                    return
+                self.share["remote"] = rem
+                self.share["name"] = self.name_edit.text().strip() or Path(rem).name or "Emulation"
+                self.main.cfg["roms_path"] = self.roms_edit.text().strip() or detect_roms_path()
+                if not self.main.ensure_root(self):
+                    return
+                self.main.run_task(
+                    "Conectando con el NAS…",
+                    probe_share,
+                    (self.main.root, self.main.cfg, self.share, self.smb_pass_value),
+                    self._on_probed,
+                    parent=self,
                 )
-            else:
-                self.remote_hint.setText(
-                    "Ejemplo SMB:  Emulation  (nombre de la carpeta compartida en tu NAS o PC)."
-                )
+            elif idx == 2:
+                systems = [
+                    self.sys_list.item(i).data(Qt.ItemDataRole.UserRole)
+                    for i in range(self.sys_list.count())
+                    if self.sys_list.item(i).checkState() == Qt.CheckState.Checked
+                ]
+                if not systems:
+                    QtWidgets.QMessageBox.warning(self, APP_TITLE, "Marca al menos una consola de la lista.")
+                    return
+                sub = self.subdir_combo.currentText().strip()
+                self.share["subdir"] = "" if sub in ("", ".") else sub.strip("/")
+                self.share["mode"] = "systems"
+                self.share["systems"] = systems
+                if not self.is_edit:
+                    base = sanitize_id(self.share["name"])
+                    ids = {x["id"] for x in self.main.cfg["shares"]}
+                    self.share["id"] = base
+                    n = 2
+                    while self.share["id"] in ids:
+                        self.share["id"] = f"{base}_{n}"
+                        n += 1
+                self.accept()
 
-        def update_mode(self):
-            self.target.setEnabled(self.m_folder.isChecked())
-            self.sys_box.setEnabled(self.m_systems.isChecked())
+        def scan_nas(self):
+            self.main.run_task("Buscando NAS en tu red local…", scan_network, (local_ip(),), self._on_scan_done, parent=self)
 
-        def pick_target(self):
-            d = QtWidgets.QFileDialog.getExistingDirectory(self, "Ruta local donde enlazar", str(HOME))
-            if d:
-                self.target.setText(d)
+        def _on_scan_done(self, found: list):
+            if not found:
+                QtWidgets.QMessageBox.information(self, APP_TITLE, "No se detectó ningún NAS automáticamente. Escribe su IP manualmente.")
+                return
+            if len(found) == 1:
+                self.nas_edit.setText(found[0]["ip"])
+                return
+            items = [f"{f['ip']}  {f.get('host') or ''}".strip() for f in found]
+            sel, ok = QtWidgets.QInputDialog.getItem(self, APP_TITLE, "Selecciona tu NAS:", items, 0, False)
+            if ok and sel:
+                self.nas_edit.setText(sel.split()[0])
 
-        def check_all(self, val: bool):
-            for i in range(self.sys_list.count()):
-                it = self.sys_list.item(i)
-                if not it.isHidden():
-                    it.setCheckState(Qt.CheckState.Checked if val else Qt.CheckState.Unchecked)
-
-        def check_only_emudeck(self):
-            roms = Path(self.main.roms_edit.text().strip() or detect_roms_path())
-            for i in range(self.sys_list.count()):
-                it = self.sys_list.item(i)
-                n = it.data(Qt.ItemDataRole.UserRole)
-                is_emu = (roms / n).exists() or (roms / n).is_symlink() or n.lower() in KNOWN_SYSTEMS
-                it.setCheckState(Qt.CheckState.Checked if is_emu else Qt.CheckState.Unchecked)
-
-        def apply_filter(self, text: str):
-            q = text.strip().lower()
-            for i in range(self.sys_list.count()):
-                it = self.sys_list.item(i)
-                it.setHidden(bool(q) and q not in it.text().lower())
-
-        def form_share(self):
-            s = copy.deepcopy(self.share)
-            s["name"] = self.name.text().strip() or "NAS"
-            s["protocol"] = self.current_proto()
-            s["remote"] = self.remote.currentText().strip()
-            return s
-
-        def fill_systems(self):
-            sub = self.subdir.currentText().strip().strip("/") or "."
-            names = self.tree.get(sub, []) if self.tree else list(self.share.get("systems", []))
-            roms = Path(self.main.roms_edit.text().strip() or detect_roms_path())
-            prev = set(self.share.get("systems", []))
-            self.sys_list.clear()
-            for n in names:
-                in_emudeck = (roms / n).exists() or (roms / n).is_symlink()
-                friendly = SYSTEM_NAMES.get(n.lower(), "")
-                label = f"{n}   —   {friendly}" if friendly else n
-                if not in_emudeck and not friendly:
-                    label += "   (carpeta personalizada)"
-                it = QtWidgets.QListWidgetItem(label)
-                it.setData(Qt.ItemDataRole.UserRole, n)
-                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                checked = (n in prev) if prev else (in_emudeck or n.lower() in KNOWN_SYSTEMS)
-                it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-                self.sys_list.addItem(it)
-            if self.tree:
-                self.sys_info.setText(f"{len(names)} carpetas encontradas en «{sub}».")
-            self.apply_filter(self.filter_edit.text())
-
-        def list_remote(self):
-            self.main.collect_form()
-            cfg = self.main.cfg
-            if not valid_host(cfg["nas_ip"]):
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Primero introduce la IP o hostname de tu NAS en la ventana principal.")
+        def fetch_exports(self):
+            host = self.main.cfg.get("nas_ip", "").strip()
+            if not valid_host(host):
                 return
             if self.current_proto() == "nfs":
                 if not self.main.ensure_root(self):
                     return
                 self.main.run_task(
-                    "Consultando carpetas NFS del NAS…",
+                    "Buscando carpetas en el NAS…",
                     list_nfs_exports,
-                    (self.main.root, cfg["nas_ip"]),
-                    self.on_list,
+                    (self.main.root, host),
+                    self._on_exports,
                     parent=self,
                 )
             else:
                 self.main.run_task(
-                    "Consultando carpetas SMB del NAS…",
+                    "Buscando carpetas SMB…",
                     list_smb_shares,
-                    (cfg["nas_ip"], cfg["smb_user"], self.main.smb_pass.text()),
-                    self.on_list,
+                    (host, self.main.cfg.get("smb_user", ""), self.smb_pass_value),
+                    self._on_exports,
                     parent=self,
                 )
 
-        def on_list(self, items):
-            cur = self.remote.currentText()
-            self.remote.clear()
-            self.remote.addItems(items)
-            self.remote.setCurrentText(cur if cur in items else (items[0] if items else cur))
-            self.remote.showPopup()
+        def _on_exports(self, items: list):
+            cur = self.remote_combo.currentText().strip()
+            self.remote_combo.clear()
+            self.remote_combo.addItems(items)
+            self.remote_combo.setCurrentText(cur if cur in items else (items[0] if items else cur))
+            if items and not self.name_edit.text().strip():
+                self.name_edit.setText(Path(self.remote_combo.currentText()).name or "Emulation")
 
-        def explore(self):
-            self.main.collect_form()
-            s = self.form_share()
-            if not valid_host(self.main.cfg["nas_ip"]):
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Primero introduce la IP o hostname del NAS.")
-                return
-            if not s["remote"]:
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Indica la carpeta del NAS o pulsa «Listar carpetas del NAS».")
-                return
-            if not self.main.ensure_root(self):
-                return
-            self.main.run_task(
-                "Conectando con el NAS y explorando estructura…",
-                probe_share,
-                (self.main.root, self.main.cfg, s, self.main.smb_pass.text()),
-                self.on_probe,
-                parent=self,
-            )
+        def pick_roms_dir(self):
+            d = QtWidgets.QFileDialog.getExistingDirectory(self, "Carpeta ROMs de EmuDeck", self.roms_edit.text() or str(HOME))
+            if d:
+                self.roms_edit.setText(d)
 
-        def on_probe(self, res):
+        def _on_probed(self, res: dict):
             self.tree = res["tree"]
-            self.share["vers"] = res["vers"]
+            self.share["vers"] = res.get("vers", "")
             if res.get("remote"):
                 self.share["remote"] = res["remote"]
-                self.remote.setCurrentText(res["remote"])
-            ver_txt = f"v{res['vers']}" if res.get("vers") else "auto"
-            self.conn_badge.setText(f"✔ Conectado ({PROTO_LABEL[self.current_proto()]} {ver_txt})")
+                self.remote_combo.setCurrentText(res["remote"])
             keys = list(self.tree.keys())
             guess = "."
             if not any(n.lower() in KNOWN_SYSTEMS for n in self.tree.get(".", [])):
@@ -1959,585 +1703,328 @@ if QtWidgets is not None:
                 if sum(n.lower() in KNOWN_SYSTEMS for n in self.tree[best]) > 0:
                     guess = best
             prev = self.share.get("subdir") or ""
-            self.subdir.blockSignals(True)
-            self.subdir.clear()
-            self.subdir.addItems(keys)
-            self.subdir.setCurrentText(prev if prev in keys else guess)
-            self.subdir.blockSignals(False)
-            self.fill_systems()
+            self.subdir_combo.blockSignals(True)
+            self.subdir_combo.clear()
+            self.subdir_combo.addItems(keys)
+            self.subdir_combo.setCurrentText(prev if prev in keys else guess)
+            self.subdir_combo.blockSignals(False)
+            self.populate_systems()
+            self.set_step(2)
 
-        def on_accept(self):
-            s = self.form_share()
-            if not s["remote"]:
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Falta indicar la carpeta en el NAS.")
-                return
-            s["subdir"] = "" if self.subdir.currentText().strip() in ("", ".") else self.subdir.currentText().strip().strip("/")
-            s["mode"] = "systems" if self.m_systems.isChecked() else "folder" if self.m_folder.isChecked() else "mount"
-            s["target"] = self.target.text().strip()
-            s["systems"] = [
-                self.sys_list.item(i).data(Qt.ItemDataRole.UserRole)
-                for i in range(self.sys_list.count())
-                if self.sys_list.item(i).checkState() == Qt.CheckState.Checked
-            ]
-            if s["mode"] == "systems" and not s["systems"]:
-                QtWidgets.QMessageBox.warning(
-                    self,
-                    APP_TITLE,
-                    "Marca al menos una consola (pulsa «Conectar al NAS y explorar contenido» si la lista está vacía).",
-                )
-                return
-            if s["mode"] == "folder" and not s["target"]:
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Indica la ruta local donde quieres enlazar la carpeta.")
-                return
-            if self.is_new:
-                base, ids, i = sanitize_id(s["name"]), {x["id"] for x in self.main.cfg["shares"]}, 2
-                s["id"] = base
-                while s["id"] in ids:
-                    s["id"] = f"{base}_{i}"
-                    i += 1
-            self.result_share = s
-            self.accept()
+        def populate_systems(self):
+            sub = self.subdir_combo.currentText().strip().strip("/") or "."
+            names = self.tree.get(sub, []) if self.tree else list(self.share.get("systems", []))
+            roms = Path(self.roms_edit.text().strip() or detect_roms_path())
+            prev = set(self.share.get("systems", []))
+            self.sys_list.clear()
+            for n in names:
+                in_emu = (roms / n).exists() or (roms / n).is_symlink()
+                friendly = SYSTEM_NAMES.get(n.lower(), "")
+                text = f"{n}   ·   {friendly}" if friendly else n
+                it = QtWidgets.QListWidgetItem(text)
+                it.setData(Qt.ItemDataRole.UserRole, n)
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                checked = (n in prev) if prev else (in_emu or n.lower() in KNOWN_SYSTEMS)
+                it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+                self.sys_list.addItem(it)
+            self.filter_systems(self.filter_edit.text())
+
+        def filter_systems(self, q: str):
+            q = q.strip().lower()
+            for i in range(self.sys_list.count()):
+                it = self.sys_list.item(i)
+                it.setHidden(bool(q) and q not in it.text().lower())
+
+        def mark_all(self, val: bool):
+            for i in range(self.sys_list.count()):
+                it = self.sys_list.item(i)
+                if not it.isHidden():
+                    it.setCheckState(Qt.CheckState.Checked if val else Qt.CheckState.Unchecked)
 
     class MainWindow(QtWidgets.QMainWindow):
-        def __init__(self):
+        """
+        Minimalist, clean home window showing only synced folders, their live state,
+        and quick action buttons.
+        """
+
+        def __init__(self, app_icon: "QtGui.QIcon"):
             super().__init__()
+            self.app_icon = app_icon
+            self.setWindowIcon(app_icon)
             self.cfg = load_cfg()
             self.root = Root()
             self.tasks = []
             self.status = None
             self.first_run_checked = False
-            self.setWindowTitle(f"{APP_TITLE} v{VERSION} — NAS Mounter for EmuDeck & SteamOS")
-            self.resize(1040, 720)
+
+            self.setWindowTitle(APP_TITLE)
+            self.resize(680, 480)
             self.build_ui()
-            self.load_form()
-            self.retranslate_ui()
-            QtCore.QTimer.singleShot(250, self.refresh_status)
+            self.render_shares()
+            QtCore.QTimer.singleShot(200, self.refresh_status)
 
-        def t(self, key: str) -> str:
-            lang = self.cfg.get("lang", "es")
-            return STRINGS.get(lang, STRINGS["es"]).get(key, key)
-
-        # ------------------------------------------------------------------ UI Construction
         def build_ui(self):
             central = QtWidgets.QWidget()
             self.setCentralWidget(central)
-            root_lay = QtWidgets.QVBoxLayout(central)
-            root_lay.setContentsMargins(16, 14, 16, 14)
-            root_lay.setSpacing(10)
+            lay = QtWidgets.QVBoxLayout(central)
+            lay.setContentsMargins(24, 22, 24, 20)
+            lay.setSpacing(16)
 
-            # 1. Header Bar
-            header = QtWidgets.QFrame()
-            header.setObjectName("HeaderBar")
-            h_lay = QtWidgets.QHBoxLayout(header)
-            h_lay.setContentsMargins(16, 10, 16, 10)
-
+            # Minimalist Header
+            hdr = QtWidgets.QHBoxLayout()
             title_col = QtWidgets.QVBoxLayout()
             title_col.setSpacing(2)
-            self.lbl_title = QtWidgets.QLabel(f"<span style='font-size:20px; font-weight:800; color:#38bdf8;'>⚡ {APP_TITLE}</span> "
-                                              f"<span style='font-size:12px; color:#64748b;'>v{VERSION}</span>")
-            self.lbl_subtitle = QtWidgets.QLabel()
-            self.lbl_subtitle.setObjectName("CardSub")
-            title_col.addWidget(self.lbl_title)
-            title_col.addWidget(self.lbl_subtitle)
-            h_lay.addLayout(title_col, 1)
+            lbl_title = QtWidgets.QLabel(APP_TITLE)
+            lbl_title.setObjectName("Title")
+            lbl_sub = QtWidgets.QLabel("Tus carpetas de juegos del NAS sincronizadas con EmuDeck")
+            lbl_sub.setObjectName("Muted")
+            title_col.addWidget(lbl_title)
+            title_col.addWidget(lbl_sub)
+            hdr.addLayout(title_col, 1)
 
-            self.b_lang = QtWidgets.QPushButton("🌐 ES / EN")
-            self.b_lang.setToolTip("Cambiar idioma / Switch language")
-            self.b_lang.clicked.connect(self.toggle_language)
-            h_lay.addWidget(self.b_lang)
+            self.nas_pill = QtWidgets.QLabel("Comprobando…")
+            self.nas_pill.setStyleSheet(
+                "background-color:#161d28; border:1px solid #263244; color:#8b98a9; border-radius:12px; padding:5px 12px; font-size:12px; font-weight:600;"
+            )
+            hdr.addWidget(self.nas_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+            lay.addLayout(hdr)
 
-            self.b_guide_quick = QtWidgets.QPushButton("❓ Guía NAS")
-            self.b_guide_quick.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
-            h_lay.addWidget(self.b_guide_quick)
-
-            self.b_ref = QtWidgets.QPushButton()
-            self.b_ref.clicked.connect(self.refresh_status)
-            h_lay.addWidget(self.b_ref)
-            root_lay.addWidget(header)
-
-            # 2. Status Pills Bar
-            sbox = QtWidgets.QFrame()
-            sbox.setObjectName("StatusBarCard")
-            sl = QtWidgets.QHBoxLayout(sbox)
-            sl.setContentsMargins(12, 8, 12, 8)
-            sl.setSpacing(8)
-            self.ind = {}
-            for k in ("nfs", "smb", "nas", "boot", "mounts", "links"):
-                lbl = QtWidgets.QLabel("…")
-                lbl.setObjectName("StatusPill")
-                self.ind[k] = lbl
-                sl.addWidget(lbl)
-            sl.addStretch()
-            root_lay.addWidget(sbox)
-
-            # Contextual Warning Banner
+            # Alert Banner (Only visible if SteamOS update wiped nfs-utils)
             self.banner = QtWidgets.QLabel()
             self.banner.setWordWrap(True)
             self.banner.setStyleSheet(
-                "background-color:#3b2110; color:#fde68a; border:1px solid #d97706; padding:10px 14px; border-radius:8px; font-weight:600;"
+                "background-color:#2c1d11; color:#fcd34d; border:1px solid #b45309; padding:10px 14px; border-radius:10px;"
             )
             self.banner.hide()
-            root_lay.addWidget(self.banner)
+            lay.addWidget(self.banner)
 
-            # 3. Main Tabs
-            self.tabs = QtWidgets.QTabWidget()
-            root_lay.addWidget(self.tabs, 1)
+            # Scrollable area for Synced Folder Cards
+            self.scroll = QtWidgets.QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            self.cards_container = QtWidgets.QWidget()
+            self.cards_layout = QtWidgets.QVBoxLayout(self.cards_container)
+            self.cards_layout.setContentsMargins(0, 0, 0, 0)
+            self.cards_layout.setSpacing(10)
+            self.scroll.setWidget(self.cards_container)
+            lay.addWidget(self.scroll, 1)
 
-            self.tabs.addTab(self.build_main_tab(), "")
-            self.tabs.addTab(self.build_links_tab(), "")
-            self.tabs.addTab(self.build_guide_tab(), "")
-            self.tabs.addTab(self.build_log_tab(), "")
+            # Clean Bottom Bar
+            bot = QtWidgets.QHBoxLayout()
+            bot.setSpacing(10)
 
-            # 4. Bottom Action Bar
-            bar = QtWidgets.QHBoxLayout()
-            bar.setSpacing(10)
-            self.b_apply = QtWidgets.QPushButton()
-            self.b_apply.setObjectName("PrimaryBtn")
-            self.b_apply.setMinimumHeight(44)
-            self.b_apply.clicked.connect(self.on_apply)
+            self.b_add = QtWidgets.QPushButton("＋ Añadir carpeta")
+            self.b_add.setObjectName("PrimaryBtn")
+            self.b_add.clicked.connect(self.on_add_share)
 
-            self.b_repair = QtWidgets.QPushButton()
-            self.b_repair.setMinimumHeight(44)
+            self.b_repair = QtWidgets.QPushButton("Reparar conexión")
+            self.b_repair.setToolTip("Reinstala el soporte NFS/SMB tras actualizar SteamOS y vuelve a montar tus carpetas")
             self.b_repair.clicked.connect(self.on_repair)
 
-            self.b_uninstall = QtWidgets.QPushButton()
-            self.b_uninstall.setObjectName("DangerBtn")
-            self.b_uninstall.setMinimumHeight(44)
+            self.b_uninstall = QtWidgets.QPushButton("Desinstalar")
+            self.b_uninstall.setObjectName("DangerSubtleBtn")
             self.b_uninstall.clicked.connect(self.on_uninstall)
 
-            bar.addWidget(self.b_apply, 3)
-            bar.addWidget(self.b_repair, 2)
-            bar.addWidget(self.b_uninstall, 1)
-            root_lay.addLayout(bar)
+            bot.addWidget(self.b_add)
+            bot.addWidget(self.b_repair)
+            bot.addStretch()
+            bot.addWidget(self.b_uninstall)
+            lay.addLayout(bot)
 
-        def build_main_tab(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QHBoxLayout(page)
-            lay.setContentsMargins(14, 14, 14, 14)
-            lay.setSpacing(14)
+        # ---- Rendering Synced Share Cards
+        def render_shares(self):
+            while self.cards_layout.count():
+                item = self.cards_layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
 
-            # Left column: Connection & Credentials
-            left_col = QtWidgets.QVBoxLayout()
-            left_col.setSpacing(12)
+            shares = self.cfg.get("shares", [])
+            self.b_repair.setVisible(len(shares) > 0)
+            self.b_uninstall.setVisible(len(shares) > 0 or bool(self.cfg.get("installed_units")))
 
-            conn_card = make_card()
-            c_lay = QtWidgets.QVBoxLayout(conn_card)
-            c_lay.setContentsMargins(16, 16, 16, 16)
-            c_lay.setSpacing(10)
+            if not shares:
+                empty = QtWidgets.QFrame()
+                empty.setObjectName("Card")
+                el = QtWidgets.QVBoxLayout(empty)
+                el.setContentsMargins(32, 42, 32, 42)
+                el.setSpacing(12)
+                el.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            self.lbl_card_conn = QtWidgets.QLabel()
-            self.lbl_card_conn.setObjectName("CardTitle")
-            self.lbl_card_conn_sub = QtWidgets.QLabel()
-            self.lbl_card_conn_sub.setObjectName("CardSub")
-            self.lbl_card_conn_sub.setWordWrap(True)
-            c_lay.addWidget(self.lbl_card_conn)
-            c_lay.addWidget(self.lbl_card_conn_sub)
+                t = QtWidgets.QLabel("Aún no has sincronizado ninguna carpeta")
+                t.setObjectName("SectionTitle")
+                t.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            form = QtWidgets.QFormLayout()
-            form.setVerticalSpacing(10)
-
-            r_nas = QtWidgets.QHBoxLayout()
-            self.nas_edit = QtWidgets.QLineEdit()
-            self.b_scan = QtWidgets.QPushButton()
-            self.b_scan.setObjectName("AccentBtn")
-            self.b_scan.clicked.connect(self.on_scan)
-            r_nas.addWidget(self.nas_edit, 1)
-            r_nas.addWidget(self.b_scan)
-            self.lbl_nas_host = QtWidgets.QLabel()
-            form.addRow(self.lbl_nas_host, r_nas)
-
-            r_ip = QtWidgets.QHBoxLayout()
-            self.steam_edit = QtWidgets.QLineEdit()
-            self.steam_edit.textChanged.connect(self.update_steam_hint)
-            self.b_copy_ip = QtWidgets.QPushButton()
-            self.b_copy_ip.clicked.connect(lambda: QtGui.QGuiApplication.clipboard().setText(self.steam_edit.text().strip()))
-            r_ip.addWidget(self.steam_edit, 1)
-            r_ip.addWidget(self.b_copy_ip)
-            self.lbl_local_ip = QtWidgets.QLabel()
-            form.addRow(self.lbl_local_ip, r_ip)
-
-            self.steam_hint = QtWidgets.QLabel()
-            self.steam_hint.setObjectName("CardSub")
-            self.steam_hint.setWordWrap(True)
-            form.addRow("", self.steam_hint)
-
-            r_roms = QtWidgets.QHBoxLayout()
-            self.roms_edit = QtWidgets.QLineEdit()
-            b_br = QtWidgets.QPushButton("…")
-            b_br.setFixedWidth(36)
-            b_br.clicked.connect(self.pick_roms)
-            self.b_det_roms = QtWidgets.QPushButton()
-            self.b_det_roms.clicked.connect(lambda: self.roms_edit.setText(detect_roms_path()))
-            self.b_open_roms = QtWidgets.QPushButton()
-            self.b_open_roms.clicked.connect(lambda: open_in_file_manager(Path(self.roms_edit.text().strip())))
-            r_roms.addWidget(self.roms_edit, 1)
-            r_roms.addWidget(b_br)
-            r_roms.addWidget(self.b_det_roms)
-            r_roms.addWidget(self.b_open_roms)
-            self.lbl_roms_path = QtWidgets.QLabel()
-            form.addRow(self.lbl_roms_path, r_roms)
-
-            c_lay.addLayout(form)
-            left_col.addWidget(conn_card)
-
-            # SMB Credentials Card
-            smb_card = make_card()
-            s_lay = QtWidgets.QVBoxLayout(smb_card)
-            s_lay.setContentsMargins(16, 14, 16, 14)
-            s_lay.setSpacing(8)
-            self.lbl_card_smb = QtWidgets.QLabel()
-            self.lbl_card_smb.setObjectName("CardTitle")
-            s_lay.addWidget(self.lbl_card_smb)
-
-            s_form = QtWidgets.QFormLayout()
-            s_form.setVerticalSpacing(8)
-            self.smb_user = QtWidgets.QLineEdit()
-            self.lbl_smb_user = QtWidgets.QLabel()
-            s_form.addRow(self.lbl_smb_user, self.smb_user)
-
-            r_pass = QtWidgets.QHBoxLayout()
-            self.smb_pass = QtWidgets.QLineEdit()
-            self.smb_pass.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-            self.b_eye = QtWidgets.QPushButton("👁")
-            self.b_eye.setFixedWidth(38)
-            self.b_eye.setCheckable(True)
-            self.b_eye.toggled.connect(
-                lambda checked: self.smb_pass.setEchoMode(
-                    QtWidgets.QLineEdit.EchoMode.Normal if checked else QtWidgets.QLineEdit.EchoMode.Password
+                s = QtWidgets.QLabel(
+                    "Conecta la carpeta de ROMs de tu NAS mediante el asistente paso a paso.\n"
+                    "Tus juegos estarán disponibles automáticamente cada vez que enciendas la consola."
                 )
-            )
-            r_pass.addWidget(self.smb_pass, 1)
-            r_pass.addWidget(self.b_eye)
-            self.lbl_smb_pass = QtWidgets.QLabel()
-            s_form.addRow(self.lbl_smb_pass, r_pass)
-            s_lay.addLayout(s_form)
+                s.setObjectName("Muted")
+                s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                s.setWordWrap(True)
 
-            self.lbl_smb_note = QtWidgets.QLabel()
-            self.lbl_smb_note.setObjectName("CardSub")
-            self.lbl_smb_note.setWordWrap(True)
-            s_lay.addWidget(self.lbl_smb_note)
-            left_col.addWidget(smb_card)
-            left_col.addStretch()
+                b = QtWidgets.QPushButton("Comenzar configuración guiada")
+                b.setObjectName("PrimaryBtn")
+                b.setFixedWidth(260)
+                b.clicked.connect(self.on_add_share)
 
-            lay.addLayout(left_col, 5)
+                el.addWidget(t)
+                el.addWidget(s)
+                el.addSpacing(6)
+                el.addWidget(b, 0, Qt.AlignmentFlag.AlignCenter)
+                self.cards_layout.addWidget(empty)
+                return
 
-            # Right column: NAS Shares List
-            shares_card = make_card()
-            sh_lay = QtWidgets.QVBoxLayout(shares_card)
-            sh_lay.setContentsMargins(16, 16, 16, 16)
-            sh_lay.setSpacing(10)
+            for idx, sh_cfg in enumerate(shares):
+                card = QtWidgets.QFrame()
+                card.setObjectName("ShareCard")
+                cl = QtWidgets.QHBoxLayout(card)
+                cl.setContentsMargins(18, 16, 18, 16)
+                cl.setSpacing(14)
 
-            self.lbl_card_shares = QtWidgets.QLabel()
-            self.lbl_card_shares.setObjectName("CardTitle")
-            self.lbl_card_shares_sub = QtWidgets.QLabel()
-            self.lbl_card_shares_sub.setObjectName("CardSub")
-            self.lbl_card_shares_sub.setWordWrap(True)
-            sh_lay.addWidget(self.lbl_card_shares)
-            sh_lay.addWidget(self.lbl_card_shares_sub)
+                # Left info column
+                info_col = QtWidgets.QVBoxLayout()
+                info_col.setSpacing(4)
 
-            self.table = QtWidgets.QTableWidget(0, 5)
-            self.table.setAlternatingRowColors(True)
-            hh = self.table.horizontalHeader()
-            hh.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-            hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
-            self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-            self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
-            self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-            self.table.verticalHeader().setVisible(False)
-            self.table.doubleClicked.connect(self.on_edit_share)
-            sh_lay.addWidget(self.table, 1)
+                top_row = QtWidgets.QHBoxLayout()
+                top_row.setSpacing(10)
+                name_lbl = QtWidgets.QLabel(sh_cfg["name"])
+                name_lbl.setStyleSheet("font-size:15px; font-weight:700; color:#f8fafc;")
 
-            self.lbl_empty_shares = QtWidgets.QLabel()
-            self.lbl_empty_shares.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.lbl_empty_shares.setStyleSheet("color:#64748b; padding:18px; font-style:italic;")
-            sh_lay.addWidget(self.lbl_empty_shares)
+                st_info = (self.status or {}).get("shares", {}).get(sh_cfg["id"], {})
+                if st_info.get("mounted"):
+                    badge_txt, badge_css = "● Sincronizada", "color:#34d399; font-weight:600; font-size:12px;"
+                elif self.status is None:
+                    badge_txt, badge_css = "● Comprobando…", "color:#8b98a9; font-size:12px;"
+                else:
+                    badge_txt, badge_css = "○ Desconectada", "color:#f87171; font-weight:600; font-size:12px;"
 
-            btn_row = QtWidgets.QHBoxLayout()
-            self.b_add_sh = QtWidgets.QPushButton()
-            self.b_add_sh.setObjectName("AccentBtn")
-            self.b_add_sh.clicked.connect(self.on_add_share)
-            self.b_edit_sh = QtWidgets.QPushButton()
-            self.b_edit_sh.clicked.connect(self.on_edit_share)
-            self.b_open_sh = QtWidgets.QPushButton()
-            self.b_open_sh.clicked.connect(self.on_open_share)
-            self.b_del_sh = QtWidgets.QPushButton()
-            self.b_del_sh.setObjectName("DangerBtn")
-            self.b_del_sh.clicked.connect(self.on_remove_share)
+                badge = QtWidgets.QLabel(badge_txt)
+                badge.setStyleSheet(badge_css)
+                top_row.addWidget(name_lbl)
+                top_row.addWidget(badge)
+                top_row.addStretch()
+                info_col.addLayout(top_row)
 
-            btn_row.addWidget(self.b_add_sh)
-            btn_row.addWidget(self.b_edit_sh)
-            btn_row.addWidget(self.b_open_sh)
-            btn_row.addWidget(self.b_del_sh)
-            btn_row.addStretch()
-            sh_lay.addLayout(btn_row)
+                rem_path = f"{self.cfg.get('nas_ip', '')}:{sh_cfg['remote']}"
+                if sh_cfg.get("subdir"):
+                    rem_path += f"/{sh_cfg['subdir']}"
+                sys_list = sh_cfg.get("systems", [])
+                sys_preview = ", ".join(sys_list[:6]) + (f" (+{len(sys_list) - 6} más)" if len(sys_list) > 6 else "")
+                sub_lbl = QtWidgets.QLabel(f"{PROTO_LABEL[sh_cfg['protocol']]}  ·  {rem_path}\n{len(sys_list)} consolas: {sys_preview}")
+                sub_lbl.setObjectName("Muted")
+                sub_lbl.setWordWrap(True)
+                info_col.addWidget(sub_lbl)
 
-            lay.addWidget(shares_card, 6)
-            return page
+                cl.addLayout(info_col, 1)
 
-        def build_links_tab(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QVBoxLayout(page)
-            lay.setContentsMargins(16, 16, 16, 16)
-            lay.setSpacing(10)
+                # Right action buttons
+                btn_col = QtWidgets.QHBoxLayout()
+                btn_col.setSpacing(6)
 
-            self.lbl_links_header = QtWidgets.QLabel()
-            self.lbl_links_header.setObjectName("CardTitle")
-            self.lbl_links_sub = QtWidgets.QLabel()
-            self.lbl_links_sub.setObjectName("CardSub")
-            lay.addWidget(self.lbl_links_header)
-            lay.addWidget(self.lbl_links_sub)
+                b_open = QtWidgets.QPushButton("Abrir")
+                b_open.setObjectName("SubtleBtn")
+                b_open.clicked.connect(lambda _=False, s=sh_cfg: open_in_file_manager(share_source_dir(s)))
 
-            self.links_table = QtWidgets.QTableWidget(0, 4)
-            self.links_table.setAlternatingRowColors(True)
-            hh = self.links_table.horizontalHeader()
-            hh.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-            hh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
-            hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
-            self.links_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
-            self.links_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-            self.links_table.verticalHeader().setVisible(False)
-            self.links_table.doubleClicked.connect(self.on_open_link_row)
-            lay.addWidget(self.links_table, 1)
-            return page
+                b_edit = QtWidgets.QPushButton("Configurar")
+                b_edit.setObjectName("SubtleBtn")
+                b_edit.clicked.connect(lambda _=False, i=idx: self.on_edit_share(i))
 
-        def build_guide_tab(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QVBoxLayout(page)
-            lay.setContentsMargins(16, 16, 16, 16)
-            lay.setSpacing(12)
+                b_del = QtWidgets.QPushButton("Quitar")
+                b_del.setObjectName("DangerSubtleBtn")
+                b_del.clicked.connect(lambda _=False, i=idx: self.on_remove_share(i))
 
-            top = QtWidgets.QHBoxLayout()
-            lbl = QtWidgets.QLabel("Selecciona la marca o sistema de tu NAS:")
-            lbl.setObjectName("CardTitle")
-            self.brand_combo = QtWidgets.QComboBox()
-            for code, label in (
-                ("ugreen", "UGREEN NAS (UGOS Pro)"),
-                ("synology", "Synology (DSM 7 / DSM 6)"),
-                ("qnap", "QNAP (QTS / QuTS hero)"),
-                ("truenas", "TrueNAS (SCALE / CORE)"),
-                ("unraid", "Unraid"),
-                ("omv", "OpenMediaVault (OMV)"),
-                ("smb", "Cualquier NAS / PC mediante SMB / Samba"),
-            ):
-                self.brand_combo.addItem(label, code)
-            self.brand_combo.currentIndexChanged.connect(self.update_guide_view)
-            top.addWidget(lbl)
-            top.addWidget(self.brand_combo, 1)
-            top.addStretch()
-            lay.addLayout(top)
+                btn_col.addWidget(b_open)
+                btn_col.addWidget(b_edit)
+                btn_col.addWidget(b_del)
+                cl.addLayout(btn_col)
 
-            self.guide_browser = QtWidgets.QTextBrowser()
-            self.guide_browser.setOpenExternalLinks(True)
-            self.guide_browser.setStyleSheet(
-                "background-color:#131b26; border:1px solid #1f2b3d; border-radius:10px; padding:16px;"
-            )
-            lay.addWidget(self.guide_browser, 1)
-            return page
+                self.cards_layout.addWidget(card)
 
-        def build_log_tab(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QVBoxLayout(page)
-            lay.setContentsMargins(16, 16, 16, 16)
-            lay.setSpacing(10)
+            self.cards_layout.addStretch()
 
-            self.log_view = QtWidgets.QPlainTextEdit()
-            self.log_view.setReadOnly(True)
-            self.log_view.setStyleSheet("font-family: 'JetBrains Mono', 'Fira Code', 'Monospace', monospace; font-size: 12px;")
-            lay.addWidget(self.log_view, 1)
+        # ---- Status & First-Run
+        def refresh_status(self):
+            t = Task(get_status, (copy.deepcopy(self.cfg),))
+            self.tasks.append(t)
+            t.ok.connect(self.on_status_ready)
+            t.finished.connect(lambda: t in self.tasks and self.tasks.remove(t))
+            t.start()
 
-            row = QtWidgets.QHBoxLayout()
-            self.b_copy_log = QtWidgets.QPushButton()
-            self.b_copy_log.clicked.connect(lambda: QtGui.QGuiApplication.clipboard().setText(self.log_view.toPlainText()))
-            self.b_clear_log = QtWidgets.QPushButton()
-            self.b_clear_log.clicked.connect(self.log_view.clear)
-            row.addWidget(self.b_copy_log)
-            row.addWidget(self.b_clear_log)
-            row.addStretch()
-            lay.addLayout(row)
-            return page
-
-        # ------------------------------------------------------------------ Language & Labels
-        def toggle_language(self):
-            self.cfg["lang"] = "en" if self.cfg.get("lang") == "es" else "es"
-            save_cfg(self.cfg)
-            self.retranslate_ui()
-            if self.status:
-                self.show_status(self.status)
-            else:
-                self.fill_table()
-
-        def retranslate_ui(self):
-            self.lbl_subtitle.setText(self.t("subtitle"))
-            self.b_ref.setText(self.t("btn_refresh"))
-            self.tabs.setTabText(0, self.t("tab_main"))
-            self.tabs.setTabText(1, self.t("tab_links"))
-            self.tabs.setTabText(2, self.t("tab_guide"))
-            self.tabs.setTabText(3, self.t("tab_log"))
-
-            self.lbl_card_conn.setText(self.t("card_conn"))
-            self.lbl_card_conn_sub.setText(self.t("card_conn_sub"))
-            self.lbl_nas_host.setText(self.t("lbl_nas_host"))
-            self.nas_edit.setPlaceholderText(self.t("ph_nas_host"))
-            self.b_scan.setText(self.t("btn_scan"))
-            self.lbl_local_ip.setText(self.t("lbl_local_ip"))
-            self.steam_edit.setPlaceholderText(self.t("ph_local_ip"))
-            self.b_copy_ip.setText(self.t("btn_copy"))
-            self.lbl_roms_path.setText(self.t("lbl_roms_path"))
-            self.b_det_roms.setText(self.t("btn_detect"))
-            self.b_open_roms.setText(self.t("btn_open"))
-
-            self.lbl_card_smb.setText(self.t("card_smb"))
-            self.lbl_smb_user.setText(self.t("lbl_smb_user"))
-            self.smb_user.setPlaceholderText(self.t("ph_smb_user"))
-            self.lbl_smb_pass.setText(self.t("lbl_smb_pass"))
-            self.smb_pass.setPlaceholderText(
-                self.t("ph_smb_pass_saved") if self.cfg.get("smb_password_saved") else self.t("ph_smb_pass_empty")
-            )
-            self.lbl_smb_note.setText(self.t("smb_note"))
-
-            self.lbl_card_shares.setText(self.t("card_shares"))
-            self.lbl_card_shares_sub.setText(self.t("card_shares_sub"))
-            self.table.setHorizontalHeaderLabels(
-                [self.t("col_name"), self.t("col_proto"), self.t("col_remote"), self.t("col_mode"), self.t("col_status")]
-            )
-            self.lbl_empty_shares.setText(self.t("empty_shares"))
-            self.b_add_sh.setText(self.t("btn_add_share"))
-            self.b_edit_sh.setText(self.t("btn_edit_share"))
-            self.b_open_sh.setText(self.t("btn_open_share"))
-            self.b_del_sh.setText(self.t("btn_del_share"))
-
-            self.b_apply.setText(self.t("btn_apply"))
-            self.b_repair.setText(self.t("btn_repair"))
-            self.b_uninstall.setText(self.t("btn_uninstall"))
-
-            self.lbl_links_header.setText(self.t("links_header"))
-            self.lbl_links_sub.setText(self.t("links_sub"))
-            self.links_table.setHorizontalHeaderLabels(
-                [self.t("col_link_sys"), self.t("col_link_local"), self.t("col_link_target"), self.t("col_link_state")]
-            )
-
-            self.b_copy_log.setText(self.t("btn_copy_log"))
-            self.b_clear_log.setText(self.t("btn_clear_log"))
-            self.update_steam_hint()
-            self.update_guide_view()
-
-        # ------------------------------------------------------------------ Form Data & Tables
-        def load_form(self):
-            c = self.cfg
-            self.nas_edit.setText(c["nas_ip"])
-            self.steam_edit.setText(c["steam_ip"] or local_ip())
-            self.smb_user.setText(c["smb_user"])
-            self.roms_edit.setText(c["roms_path"] or detect_roms_path())
-            self.fill_table()
-            self.fill_links_table()
-            self.update_steam_hint()
-
-        def collect_form(self):
-            c = self.cfg
-            c["nas_ip"] = self.nas_edit.text().strip()
-            c["steam_ip"] = self.steam_edit.text().strip()
-            c["smb_user"] = self.smb_user.text().strip()
-            c["roms_path"] = self.roms_edit.text().strip()
-
-        def update_steam_hint(self):
-            typed, real = self.steam_edit.text().strip(), local_ip()
-            if typed and real and typed != real:
-                self.steam_hint.setText(
-                    f"⚠️ <span style='color:#fbbf24;'>La IP actual de este dispositivo es <b>{real}</b> (distinta de {typed}).</span>"
+        def on_status_ready(self, st: dict):
+            self.status = st
+            nas_ip = self.cfg.get("nas_ip", "").strip()
+            if not nas_ip:
+                self.nas_pill.setText("Sin configurar")
+                self.nas_pill.setStyleSheet(
+                    "background-color:#161d28; border:1px solid #263244; color:#8b98a9; border-radius:12px; padding:5px 12px; font-size:12px;"
+                )
+            elif st["nas"]:
+                self.nas_pill.setText(f"● NAS conectado ({nas_ip})")
+                self.nas_pill.setStyleSheet(
+                    "background-color:#0d2821; border:1px solid #10b981; color:#34d399; border-radius:12px; padding:5px 12px; font-size:12px; font-weight:600;"
                 )
             else:
-                ip_show = typed or real or "192.168.1.X"
-                subnet = ".".join(ip_show.split(".")[:3]) + ".0/24" if valid_ip(ip_show) else "192.168.1.0/24"
-                self.steam_hint.setText(
-                    f"Autoriza esta IP (<b>{ip_show}</b>) o tu red local (<b>{subnet}</b>) en los Permisos NFS de tu NAS."
+                self.nas_pill.setText(f"○ NAS no disponible ({nas_ip})")
+                self.nas_pill.setStyleSheet(
+                    "background-color:#2c1219; border:1px solid #f43f5e; color:#fb7185; border-radius:12px; padding:5px 12px; font-size:12px; font-weight:600;"
                 )
-            self.update_guide_view()
 
-        def update_guide_view(self):
-            if hasattr(self, "guide_browser"):
-                brand = self.brand_combo.currentData() or "ugreen"
-                lip = self.steam_edit.text().strip() or local_ip()
-                self.guide_browser.setHtml(build_nas_guide_html(brand, lip))
+            if st.get("deps_missing"):
+                self.banner.setText(
+                    "Falta el soporte de red en SteamOS (habitual tras actualizar la consola). "
+                    "Pulsa «Reparar conexión» abajo para restaurarlo."
+                )
+                self.banner.show()
+            else:
+                self.banner.hide()
 
-        def pick_roms(self):
-            d = QtWidgets.QFileDialog.getExistingDirectory(self, "Carpeta ROMs de EmuDeck", self.roms_edit.text() or str(HOME))
-            if d:
-                self.roms_edit.setText(d)
+            self.render_shares()
 
-        def fill_table(self):
-            shares = self.cfg["shares"]
-            self.table.setRowCount(0)
-            self.lbl_empty_shares.setVisible(len(shares) == 0)
-            mode_map = {
-                "systems": self.t("mode_systems"),
-                "folder": self.t("mode_folder"),
-                "mount": self.t("mode_mount"),
-            }
-            for s in shares:
-                r = self.table.rowCount()
-                self.table.insertRow(r)
-                uso = mode_map.get(s["mode"], s["mode"])
-                if s["mode"] == "systems":
-                    uso += f" ({len(s['systems'])})"
-                st_txt = self.t("st_pending")
-                st_color = "#94a3b8"
-                if self.status and s["id"] in self.status["shares"]:
-                    x = self.status["shares"][s["id"]]
-                    if x["applied"]:
-                        if x["mounted"]:
-                            st_txt, st_color = self.t("st_mounted"), "#22c55e"
-                        else:
-                            st_txt, st_color = self.t("st_unmounted"), "#ef4444"
-                remote = s["remote"] + (f"/{s['subdir']}" if s.get("subdir") else "")
-                proto_str = PROTO_LABEL[s["protocol"]] + (f" v{s['vers']}" if s.get("vers") else "")
-                for col, val in enumerate((s["name"], proto_str, remote, uso, st_txt)):
-                    it = QtWidgets.QTableWidgetItem(val)
-                    if col == 4:
-                        it.setForeground(QtGui.QBrush(QtGui.QColor(st_color)))
-                    self.table.setItem(r, col, it)
+            if not self.first_run_checked:
+                self.first_run_checked = True
+                if not st["nfs"]:
+                    QtCore.QTimer.singleShot(150, self.prompt_first_run_deps)
 
-        def fill_links_table(self):
-            links = self.cfg.get("links", [])
-            self.links_table.setRowCount(0)
-            for rec in links:
-                r = self.links_table.rowCount()
-                self.links_table.insertRow(r)
-                link_p = Path(rec["link"])
-                ok = link_p.is_symlink() and link_p.exists()
-                label = rec.get("label") or link_p.name
-                friendly = SYSTEM_NAMES.get(label.lower(), "")
-                sys_txt = f"{label} ({friendly})" if friendly else label
-                st_txt = "✔ Activo" if ok else "✘ Sin conexión"
-                for col, val in enumerate((sys_txt, rec["link"], rec["target"], st_txt)):
-                    it = QtWidgets.QTableWidgetItem(val)
-                    if col == 3:
-                        it.setForeground(QtGui.QBrush(QtGui.QColor("#22c55e" if ok else "#ef4444")))
-                    self.links_table.setItem(r, col, it)
+        def prompt_first_run_deps(self):
+            msg = QtWidgets.QMessageBox(self)
+            msg.setWindowTitle(APP_TITLE)
+            msg.setWindowIcon(self.app_icon)
+            msg.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            msg.setText("<b>Preparar soporte para NAS en SteamOS</b>")
+            msg.setInformativeText(
+                "Es necesario instalar el cliente de red de SteamOS (nfs-utils) para conectar con tu NAS.\n\n"
+                "¿Quieres instalarlo automáticamente ahora?"
+            )
+            b_yes = msg.addButton("Instalar ahora", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            msg.addButton("Más tarde", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            msg.exec()
+            if msg.clickedButton() == b_yes and self.ensure_root():
+                self.run_task(
+                    "Instalando soporte NAS en SteamOS…",
+                    ensure_deps,
+                    (self.root, {"nfs", "smb"}, True),
+                    lambda _: self.refresh_status(),
+                )
 
-        # ------------------------------------------------------------------ Tasks & Privileges
-        def log(self, msg: str):
-            self.log_view.appendPlainText(msg)
-            write_log(msg)
-
+        # ---- Task Runner & Sudo
         def set_busy(self, busy: bool):
-            for b in (self.b_apply, self.b_repair, self.b_uninstall):
+            for b in (self.b_add, self.b_repair, self.b_uninstall):
                 b.setEnabled(not busy)
 
         def run_task(self, title: str, fn, args: tuple, on_ok=None, parent=None):
             parent = parent or self
             dlg = QtWidgets.QProgressDialog(title, None, 0, 0, parent)
             dlg.setWindowTitle(APP_TITLE)
+            dlg.setWindowIcon(self.app_icon)
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
             dlg.setMinimumDuration(0)
-            dlg.setMinimumWidth(480)
+            dlg.setMinimumWidth(420)
             dlg.show()
             self.set_busy(True)
-            self.log(f"── {title}")
             t = Task(fn, args)
             self.tasks.append(t)
 
             def message(m):
-                self.log(m)
+                write_log(m)
                 dlg.setLabelText(f"{title}\n\n{m}")
 
             def finish():
@@ -2553,7 +2040,7 @@ if QtWidgets is not None:
 
             def fail(err):
                 finish()
-                self.log("ERROR: " + err)
+                write_log("ERROR: " + err)
                 QtWidgets.QMessageBox.critical(parent, APP_TITLE, err)
 
             t.message.connect(message)
@@ -2569,22 +2056,20 @@ if QtWidgets is not None:
                 r = QtWidgets.QMessageBox.question(
                     parent,
                     APP_TITLE,
-                    f"Tu usuario de SteamOS («{USER}») aún no tiene contraseña de administración (sudo), "
-                    "necesaria para configurar el montaje automático.\n\n"
-                    "¿Quieres crear una ahora? Se abrirá una terminal: escríbela dos veces y recuérdala.",
+                    f"Tu usuario de SteamOS («{USER}») aún no tiene contraseña sudo.\n"
+                    "¿Quieres crear una ahora? Se abrirá una terminal: escríbela dos veces.",
                 )
                 if r != QtWidgets.QMessageBox.StandardButton.Yes:
                     return False
                 if shutil.which("konsole"):
                     subprocess.run(["konsole", "--nofork", "-e", "bash", "-c", 'passwd; echo; read -rp "Pulsa Intro para cerrar..." _'])
                 else:
-                    QtWidgets.QMessageBox.information(parent, APP_TITLE, "Abre una terminal, ejecuta «passwd» y vuelve a intentarlo.")
                     return False
             for _ in range(3):
                 pw, ok = QtWidgets.QInputDialog.getText(
                     parent,
                     APP_TITLE,
-                    f"Introduce la contraseña sudo de «{USER}»:",
+                    f"Contraseña de administración (sudo) de «{USER}»:",
                     QtWidgets.QLineEdit.EchoMode.Password,
                 )
                 if not ok:
@@ -2594,236 +2079,93 @@ if QtWidgets is not None:
                 QtWidgets.QMessageBox.warning(parent, APP_TITLE, "Contraseña incorrecta.")
             return False
 
-        # ------------------------------------------------------------------ Status Updates
-        def _set_pill(self, key: str, ok, label: str, neutral: bool = False):
-            if neutral or ok is None:
-                c, bg, bd = "#94a3b8", "#161f2e", "#26354d"
-            elif ok:
-                c, bg, bd = "#34d399", "#0d2821", "#10b981"
-            else:
-                c, bg, bd = "#fb7185", "#2c1219", "#f43f5e"
-            self.ind[key].setStyleSheet(
-                f"background-color:{bg}; border:1px solid {bd}; color:{c}; border-radius:12px; padding:4px 11px; font-weight:600;"
-            )
-            self.ind[key].setText(f"●  {label}")
-
-        def refresh_status(self):
-            self.collect_form()
-            self.run_status_task()
-
-        def run_status_task(self):
-            t = Task(get_status, (copy.deepcopy(self.cfg),))
-            self.tasks.append(t)
-            for k in self.ind:
-                self._set_pill(k, None, "…", neutral=True)
-            t.ok.connect(self.show_status)
-            t.fail.connect(lambda e: self.log("Estado: " + e))
-            t.finished.connect(lambda: t in self.tasks and self.tasks.remove(t))
-            t.start()
-
-        def show_status(self, st: dict):
-            self.status = st
-            protos = st["protocols"]
-            self._set_pill("nfs", st["nfs"], self.t("status_nfs"), neutral="nfs" not in protos and st["nfs"])
-            self._set_pill("smb", st["cifs"], self.t("status_smb"), neutral="smb" not in protos)
-            self._set_pill("nas", st["nas"], self.t("status_nas"), neutral=st["nas"] is None)
-            sh_ = st["shares"]
-            applied = [v for v in sh_.values() if v["applied"]]
-            self._set_pill(
-                "boot",
-                bool(applied) and st["ensure"] and all(v["enabled"] for v in applied),
-                self.t("status_boot"),
-                neutral=not applied,
-            )
-            n_m = sum(v["mounted"] for v in applied)
-            self._set_pill(
-                "mounts",
-                bool(applied) and n_m == len(applied),
-                f"{self.t('status_mounts')} {n_m}/{len(applied)}",
-                neutral=not applied,
-            )
-            self._set_pill(
-                "links",
-                st["links_total"] > 0 and st["links_ok"] == st["links_total"],
-                f"{self.t('status_links')} {st['links_ok']}/{st['links_total']}",
-                neutral=st["links_total"] == 0,
-            )
-            need_fix = (
-                ("nfs" in protos and not st["nfs"])
-                or ("smb" in protos and not st["cifs"])
-                or (applied and not all(v["enabled"] for v in applied))
-                or (st["links_ok"] < st["links_total"] and st["nas"])
-            )
-            if need_fix:
-                self.banner.setText(self.t("banner_fix"))
-                self.banner.show()
-            elif st["nas"] is False and applied:
-                self.banner.setText(self.t("banner_offline"))
-                self.banner.show()
-            else:
-                self.banner.hide()
-            self.fill_table()
-            self.fill_links_table()
-            if not self.first_run_checked:
-                self.first_run_checked = True
-                if not st["nfs"]:
-                    QtCore.QTimer.singleShot(200, self.prompt_first_run_deps)
-
-        def prompt_first_run_deps(self):
-            msg = QtWidgets.QMessageBox(self)
-            msg.setWindowTitle(APP_TITLE)
-            msg.setIcon(QtWidgets.QMessageBox.Icon.Information)
-            msg.setText("<b>¡Bienvenido a EmuNAS!</b>")
-            msg.setInformativeText(
-                "Hemos detectado que tu SteamOS aún no tiene instalado el soporte de red para NAS "
-                "(<code>nfs-utils</code> / <code>cifs-utils</code>).\n\n"
-                "¿Quieres que EmuNAS instale los componentes necesarios ahora mismo de forma automática?"
-            )
-            b_install = msg.addButton("✔ Instalar soporte NAS ahora", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            msg.addButton("Más tarde", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-            msg.exec()
-            if msg.clickedButton() == b_install:
+        # ---- Actions
+        def on_add_share(self):
+            wiz = SetupWizard(self)
+            if wiz.exec():
+                self.cfg["shares"].append(wiz.share)
+                save_cfg(self.cfg)
                 if self.ensure_root():
                     self.run_task(
-                        "Instalando soporte NFS y SMB en SteamOS…",
-                        ensure_deps,
-                        (self.root, {"nfs", "smb"}, True),
-                        lambda _: self.run_status_task(),
+                        "Sincronizando carpetas con EmuDeck…",
+                        apply_config,
+                        (self.root, self.cfg, wiz.smb_pass_value),
+                        lambda _: self.refresh_status(),
                     )
 
-        # ------------------------------------------------------------------ Actions
-        def on_scan(self):
-            self.collect_form()
-            self.run_task("Buscando servidores NAS en la red local…", scan_network, (self.cfg["steam_ip"],), self.on_scan_done)
+        def on_edit_share(self, index: int):
+            wiz = SetupWizard(self, edit_share=self.cfg["shares"][index])
+            if wiz.exec():
+                self.cfg["shares"][index] = wiz.share
+                save_cfg(self.cfg)
+                if self.ensure_root():
+                    self.run_task(
+                        "Actualizando sincronización…",
+                        apply_config,
+                        (self.root, self.cfg, wiz.smb_pass_value),
+                        lambda _: self.refresh_status(),
+                    )
 
-        def on_scan_done(self, found: list):
-            if not found:
-                QtWidgets.QMessageBox.information(
-                    self,
-                    APP_TITLE,
-                    "No se ha detectado ningún servidor con NFS (puerto 2049) o SMB (puerto 445) abierto en tu subred.\n\n"
-                    "Comprueba que el servicio NFS o SMB esté activado en tu NAS, o escribe su IP manualmente.",
-                )
-                return
-            dlg = NasPickerDialog(self, found)
-            if dlg.exec() and dlg.selected_ip:
-                self.nas_edit.setText(dlg.selected_ip)
-
-        def on_add_share(self):
-            self.collect_form()
-            d = ShareDialog(self)
-            if d.exec():
-                self.cfg["shares"].append(d.result_share)
-                self.fill_table()
-
-        def selected_index(self) -> int:
-            rows = self.table.selectionModel().selectedRows()
-            return rows[0].row() if rows else (-1 if self.table.rowCount() != 1 else 0)
-
-        def on_edit_share(self, *_):
-            i = self.selected_index()
-            if i < 0:
-                return
-            self.collect_form()
-            d = ShareDialog(self, self.cfg["shares"][i])
-            if d.exec():
-                self.cfg["shares"][i] = d.result_share
-                self.fill_table()
-
-        def on_open_share(self):
-            i = self.selected_index()
-            if i < 0:
-                return
-            s = self.cfg["shares"][i]
-            p = share_source_dir(s)
-            if p.exists():
-                open_in_file_manager(p)
-            else:
-                QtWidgets.QMessageBox.information(self, APP_TITLE, "Aplica primero la configuración para montar esta carpeta.")
-
-        def on_open_link_row(self, idx):
-            links = self.cfg.get("links", [])
-            if 0 <= idx.row() < len(links):
-                open_in_file_manager(Path(links[idx.row()]["link"]))
-
-        def on_remove_share(self):
-            i = self.selected_index()
-            if i < 0:
-                return
-            s = self.cfg["shares"][i]
+        def on_remove_share(self, index: int):
+            s = self.cfg["shares"][index]
             if (
                 QtWidgets.QMessageBox.question(
-                    self, APP_TITLE, f"¿Quitar la carpeta «{s['name']}»?\n(Pulsa «Guardar y Aplicar» después para hacer efectivo el cambio)."
+                    self,
+                    APP_TITLE,
+                    f"¿Dejar de sincronizar la carpeta «{s['name']}» y restaurar sus carpetas locales en EmuDeck?",
                 )
-                == QtWidgets.QMessageBox.StandardButton.Yes
+                != QtWidgets.QMessageBox.StandardButton.Yes
             ):
-                del self.cfg["shares"][i]
-                self.fill_table()
-
-        def on_apply(self):
-            self.collect_form()
-            c = self.cfg
-            if c["shares"] and not valid_host(c["nas_ip"]):
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Introduce una dirección IP o hostname de NAS válido.")
                 return
-            if not c["shares"]:
-                if (
-                    QtWidgets.QMessageBox.question(
-                        self, APP_TITLE, "No hay ninguna carpeta en la lista. Se desmontarán las unidades actuales. ¿Continuar?"
-                    )
-                    != QtWidgets.QMessageBox.StandardButton.Yes
-                ):
-                    return
+            if not self.ensure_root():
+                return
+            del self.cfg["shares"][index]
+            save_cfg(self.cfg)
+            self.run_task(
+                "Actualizando carpetas…",
+                apply_config,
+                (self.root, self.cfg, None),
+                lambda _: self.refresh_status(),
+            )
+
+        def on_repair(self):
             if not self.ensure_root():
                 return
             self.run_task(
-                "Aplicando configuración, montajes y enlaces…",
-                apply_config,
-                (self.root, c, self.smb_pass.text()),
-                self.on_applied,
+                "Reparando conexión y verificando carpetas…",
+                repair,
+                (self.root, self.cfg),
+                self._on_repaired,
             )
 
-        def on_applied(self, res: dict):
-            self.smb_pass.clear()
-            self.load_form()
-            self.retranslate_ui()
-            bad = [n for n, ok in res["results"] if not ok]
-            msg = (
-                "✔ ¡Configuración aplicada con éxito!\n\n"
-                "Tus carpetas del NAS ya están enlazadas en EmuDeck y se montarán automáticamente en cada arranque "
-                "(tanto en Modo Juego como en Modo Escritorio)."
-            )
+        def _on_repaired(self, res: dict):
+            self.refresh_status()
+            bad = [n for n, ok in res.get("results", []) if not ok]
             if bad:
-                msg += "\n\n⚠️ Carpetas que aún no responden: " + ", ".join(bad)
-            if res["errors"]:
-                msg += "\n\n⚠️ Incidencias con enlaces:\n" + "\n".join(res["errors"])
-            msg += "\n\nSiguiente paso recomendado: abre Steam ROM Manager (en EmuDeck) o ES-DE para ver tus juegos."
-            QtWidgets.QMessageBox.information(self, APP_TITLE, msg)
-            self.run_status_task()
-
-        def on_repair(self):
-            self.collect_form()
-            if not self.cfg["shares"]:
-                QtWidgets.QMessageBox.information(self, APP_TITLE, "Todavía no hay carpetas configuradas para reparar.")
-                return
-            if not self.ensure_root():
-                return
-            self.run_task("Reparando instalación y reactivando montajes…", repair, (self.root, self.cfg), self.on_applied)
+                QtWidgets.QMessageBox.warning(
+                    self,
+                    APP_TITLE,
+                    "Se han reinstalado los paquetes del sistema, pero no se pudo conectar con: " + ", ".join(bad),
+                )
+            else:
+                QtWidgets.QMessageBox.information(
+                    self,
+                    APP_TITLE,
+                    "Conexión reparada y todas las carpetas sincronizadas correctamente.",
+                )
 
         def on_uninstall(self):
             msg = QtWidgets.QMessageBox(self)
             msg.setWindowTitle(APP_TITLE)
+            msg.setWindowIcon(self.app_icon)
             msg.setIcon(QtWidgets.QMessageBox.Icon.Warning)
-            msg.setText("<b>¿Qué deseas desinstalar?</b>")
+            msg.setText("<b>Desinstalar EmuNAS</b>")
             msg.setInformativeText(
-                "• <b>Solo desmontar y restaurar EmuDeck:</b> elimina los montajes automáticos y enlaces simbólicos, "
-                "y devuelve tus carpetas originales de EmuDeck a su sitio (conservando la app EmuNAS).\n\n"
-                "• <b>Desinstalación completa:</b> restaura EmuDeck y además borra todos los datos locales, "
-                "el entorno de EmuNAS y los accesos directos del sistema.\n\n"
-                "(Tus archivos dentro del NAS nunca se tocan)."
+                "• <b>Solo desconectar el NAS:</b> quita los montajes automáticos y devuelve las carpetas originales a EmuDeck.\n\n"
+                "• <b>Borrar todo por completo:</b> restaura EmuDeck y además elimina la aplicación, sus iconos y sus datos."
             )
-            b_mounts = msg.addButton("Solo desmontar y restaurar EmuDeck", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            b_purge = msg.addButton("🗑 Desinstalación completa (Borrar todo)", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+            b_mounts = msg.addButton("Solo desconectar el NAS", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            b_purge = msg.addButton("Borrar todo por completo", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
             b_cancel = msg.addButton("Cancelar", QtWidgets.QMessageBox.ButtonRole.RejectRole)
             msg.exec()
 
@@ -2834,37 +2176,16 @@ if QtWidgets is not None:
             if not self.ensure_root():
                 return
 
-            def after_uninstall(purged):
+            def done(purged):
                 if purged:
                     QtWidgets.QMessageBox.information(
-                        self,
-                        APP_TITLE,
-                        "EmuNAS se ha desinstalado por completo y las carpetas de EmuDeck han sido restauradas.\n"
-                        "La aplicación se cerrará ahora.",
+                        self, APP_TITLE, "EmuNAS se ha desinstalado por completo. La ventana se cerrará."
                     )
                     QtWidgets.QApplication.quit()
                 else:
-                    QtWidgets.QMessageBox.information(
-                        self, APP_TITLE, "Montajes eliminados y carpetas originales de EmuDeck restauradas."
-                    )
-                    self.load_form()
-                    self.run_status_task()
+                    self.refresh_status()
 
-            self.run_task(
-                "Desinstalando y restaurando carpetas originales…",
-                uninstall,
-                (self.root, self.cfg, purge),
-                after_uninstall,
-            )
-
-        def closeEvent(self, e):
-            if any(t.isRunning() for t in self.tasks):
-                QtWidgets.QMessageBox.warning(self, APP_TITLE, "Espera a que finalice la operación en curso.")
-                e.ignore()
-                return
-            self.collect_form()
-            save_cfg(self.cfg)
-            e.accept()
+            self.run_task("Desinstalando y restaurando carpetas…", uninstall, (self.root, self.cfg, purge), done)
 
 
 # =============================================================================
@@ -2875,16 +2196,13 @@ def run_cli(args) -> int:
     if args.status:
         st = get_status(print, cfg)
         print(f"=== {APP_TITLE} v{VERSION} ===")
-        print(f"NAS Host:       {cfg.get('nas_ip') or '(not set)'}")
-        print(f"NAS Online:     {'YES' if st['nas'] else 'NO'}")
-        print(f"NFS Client:     {'Installed' if st['nfs'] else 'Missing'}")
-        print(f"SMB Client:     {'Installed' if st['cifs'] else 'Missing'}")
-        print(f"Boot Service:   {'Enabled' if st['ensure'] else 'Disabled'}")
-        print(f"Active Links:   {st['links_ok']}/{st['links_total']}")
+        print(f"NAS Host:     {cfg.get('nas_ip') or '(not set)'}")
+        print(f"NAS Online:   {'YES' if st['nas'] else 'NO'}")
+        print(f"NFS Client:   {'Installed' if st['nfs'] else 'Missing'}")
         for s in cfg.get("shares", []):
             info = st["shares"].get(s["id"], {})
-            state = "MOUNTED" if info.get("mounted") else ("UNMOUNTED" if info.get("applied") else "NOT APPLIED")
-            print(f"  - [{s['protocol'].upper()}] {s['name']}: {s['remote']} -> {state}")
+            state = "MOUNTED" if info.get("mounted") else "UNMOUNTED"
+            print(f"  - {s['name']} ({s['remote']}): {state}")
         return 0
 
     root = Root()
@@ -2893,51 +2211,45 @@ def run_cli(args) -> int:
         if not root.validate(pw):
             print("Invalid sudo password.", file=sys.stderr)
             return 1
-
     if args.repair:
         repair(print, root, cfg)
-        return 0
-    if args.apply:
+    elif args.apply:
         apply_config(print, root, cfg, None)
-        return 0
-    if args.uninstall:
-        uninstall(print, root, cfg)
-        return 0
+    elif args.uninstall:
+        uninstall(print, root, cfg, purge_app=False)
     return 0
 
 
 def main():
-    parser = argparse.ArgumentParser(description=f"{APP_TITLE} — Mount NAS ROMs on SteamOS & EmuDeck")
-    parser.add_argument("--status", action="store_true", help="Show current mount and symlink status")
-    parser.add_argument("--repair", action="store_true", help="Reinstall packages after SteamOS update and remount")
-    parser.add_argument("--apply", action="store_true", help="Apply saved configuration from CLI")
-    parser.add_argument("--uninstall", action="store_true", help="Remove mounts and restore original local folders")
+    parser = argparse.ArgumentParser(description=f"{APP_TITLE} — NAS ROMs Mounter for EmuDeck & SteamOS")
+    parser.add_argument("--status", action="store_true", help="Show current mount status")
+    parser.add_argument("--repair", action="store_true", help="Repair packages and remount")
+    parser.add_argument("--apply", action="store_true", help="Apply saved configuration")
+    parser.add_argument("--uninstall", action="store_true", help="Remove mounts and restore EmuDeck folders")
     parser.add_argument("--version", action="version", version=f"{APP_TITLE} {VERSION}")
     args = parser.parse_args()
 
     if os.geteuid() == 0:
-        print("Please run EmuNAS as your normal user (e.g. deck), not as root.")
+        print("Ejecuta EmuNAS con tu usuario normal (deck), no como root.")
         sys.exit(1)
 
     if args.status or args.repair or args.apply or args.uninstall:
         sys.exit(run_cli(args))
 
     if QtWidgets is None:
-        print("Error: PySide6 or PyQt6 is required for the graphical interface. Run ./install.sh first.", file=sys.stderr)
+        print("Error: PySide6 o PyQt6 es necesario para abrir la ventana gráfica.", file=sys.stderr)
         sys.exit(1)
 
     app = QtWidgets.QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setDesktopFileName(APP_ID)
-    app.setStyleSheet(MODERN_QSS)
+    app.setStyleSheet(MINIMAL_QSS)
 
-    for icon_name in ("emunas.svg", "nas-roms.svg"):
-        icon = Path(__file__).with_name(icon_name)
-        if icon.exists():
-            app.setWindowIcon(QtGui.QIcon(str(icon)))
-            break
+    icon = create_app_icon()
+    app.setWindowIcon(icon)
+    install_system_icons_and_desktop()
 
-    w = MainWindow()
+    w = MainWindow(icon)
     w.show()
     sys.exit(app.exec())
 

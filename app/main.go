@@ -26,16 +26,16 @@ func isGUI() bool {
 }
 
 func askFirstRunQuestion() bool {
-	msg := "¡Bienvenido a EmuNAS!\n\nEn este primer inicio se va a preparar automáticamente la interfaz gráfica (PySide6) en tu carpeta de usuario.\nNo requiere permisos de administrador y solo tardará unos segundos.\n\n¿Deseas continuar?"
+	msg := "Bienvenido a EmuNAS.\n\nEn este primer inicio se va a preparar automáticamente la interfaz gráfica en tu carpeta de usuario.\nSolo tardará unos segundos. ¿Continuar?"
 	if !isGUI() {
 		return true
 	}
 	if hasCommand("zenity") {
-		cmd := exec.Command("zenity", "--question", "--width=480", "--title=EmuNAS — Primer Inicio", "--text="+msg)
+		cmd := exec.Command("zenity", "--question", "--width=440", "--title=EmuNAS", "--text="+msg)
 		return cmd.Run() == nil
 	}
 	if hasCommand("kdialog") {
-		cmd := exec.Command("kdialog", "--title", "EmuNAS — Primer Inicio", "--yesno", msg)
+		cmd := exec.Command("kdialog", "--title", "EmuNAS", "--yesno", msg)
 		return cmd.Run() == nil
 	}
 	return true
@@ -44,7 +44,7 @@ func askFirstRunQuestion() bool {
 func showError(msg string) {
 	if isGUI() {
 		if hasCommand("zenity") {
-			_ = exec.Command("zenity", "--error", "--width=480", "--title=EmuNAS", "--text="+msg).Run()
+			_ = exec.Command("zenity", "--error", "--width=440", "--title=EmuNAS", "--text="+msg).Run()
 			return
 		}
 		if hasCommand("kdialog") {
@@ -85,7 +85,7 @@ fi
 	if isGUI() && hasCommand("zenity") {
 		wrapped := fmt.Sprintf(`(
 %s
-) | zenity --progress --pulsate --auto-close --no-cancel --width=460 --title="EmuNAS" --text="Preparando interfaz gráfica por primera vez (PySide6)…\nEsto solo ocurre en el primer inicio."`, installScript)
+) | zenity --progress --pulsate --auto-close --no-cancel --width=420 --title="EmuNAS" --text="Preparando interfaz gráfica por primera vez…\nEsto solo ocurre en el primer inicio."`, installScript)
 		cmd := exec.Command("bash", "-c", wrapped)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -93,7 +93,6 @@ fi
 			return "", err
 		}
 	} else {
-		fmt.Println("-> Preparando entorno gráfico de EmuNAS (PySide6)...")
 		cmd := exec.Command("bash", "-c", installScript)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -108,25 +107,31 @@ fi
 	return pyBin, nil
 }
 
-func installDesktopShortcuts(targetDir, launcherPath string) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
+func installDesktopShortcuts(home, targetDir, launcherPath string) {
 	appsDir := filepath.Join(home, ".local", "share", "applications")
+	svgIconDir := filepath.Join(home, ".local", "share", "icons", "hicolor", "scalable", "apps")
 	_ = os.MkdirAll(appsDir, 0755)
+	_ = os.MkdirAll(svgIconDir, 0755)
 
-	iconPath := filepath.Join(targetDir, "emunas.svg")
+	svgPath := filepath.Join(svgIconDir, "emunas.svg")
+	_ = os.WriteFile(svgPath, appSvg, 0644)
+
+	iconPath := filepath.Join(targetDir, "emunas.png")
+	if _, err := os.Stat(iconPath); err != nil {
+		iconPath = filepath.Join(targetDir, "emunas.svg")
+	}
+
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=EmuNAS
-GenericName=NAS ROMs Mounter for EmuDeck
-Comment=Monta carpetas del NAS (NFS/SMB) y enlaza las ROMs en EmuDeck
+GenericName=ROMs del NAS en EmuDeck
+Comment=Sincroniza tus carpetas de juegos del NAS con EmuDeck
 Exec=%s
 Icon=%s
 Terminal=false
-Categories=Utility;Game;
+Categories=Game;Utility;
 StartupNotify=true
+StartupWMClass=emunas
 `, launcherPath, iconPath)
 
 	_ = os.WriteFile(filepath.Join(appsDir, "emunas.desktop"), []byte(entry), 0755)
@@ -149,14 +154,11 @@ func main() {
 	pyFile := filepath.Join(targetDir, "emunas_app.py")
 	legacyPyFile := filepath.Join(targetDir, "nas_roms_app.py")
 	svgFile := filepath.Join(targetDir, "emunas.svg")
-	legacySvgFile := filepath.Join(targetDir, "nas-roms.svg")
 
 	_ = os.WriteFile(pyFile, appPy, 0755)
 	_ = os.WriteFile(legacyPyFile, appPy, 0755)
 	_ = os.WriteFile(svgFile, appSvg, 0644)
-	_ = os.WriteFile(legacySvgFile, appSvg, 0644)
 
-	// Find Python with PySide6 / PyQt6
 	venvPy := filepath.Join(targetDir, "venv", "bin", "python")
 	pythonExec := ""
 	if pythonHasQt("python3") {
@@ -164,7 +166,6 @@ func main() {
 	} else if pythonHasQt(venvPy) {
 		pythonExec = venvPy
 	} else {
-		// First launch setup
 		isCliFlag := false
 		for _, a := range os.Args[1:] {
 			if strings.HasPrefix(a, "-") {
@@ -176,7 +177,7 @@ func main() {
 		}
 		py, err := setupVenvWithProgress(targetDir)
 		if err != nil {
-			showError("No se pudo preparar el entorno gráfico (PySide6).\nComprueba que tienes conexión a Internet e inténtalo de nuevo.\n\nDetalle: " + err.Error())
+			showError("No se pudo preparar el entorno gráfico.\nComprueba tu conexión a Internet.\n\nDetalle: " + err.Error())
 			os.Exit(1)
 		}
 		pythonExec = py
@@ -186,7 +187,7 @@ func main() {
 	launcherContent := fmt.Sprintf("#!/usr/bin/env bash\ncd %q\nexec %q %q \"$@\"\n", targetDir, pythonExec, pyFile)
 	_ = os.WriteFile(launcher, []byte(launcherContent), 0755)
 
-	installDesktopShortcuts(targetDir, launcher)
+	installDesktopShortcuts(home, targetDir, launcher)
 
 	argv := append([]string{pythonExec, pyFile}, os.Args[1:]...)
 	if err := syscall.Exec(pythonExec, argv, os.Environ()); err != nil {
