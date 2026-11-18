@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import traceback
 import urllib.error
@@ -49,7 +50,7 @@ if QtCore is not None:
 
 APP_ID = "emunas"
 APP_TITLE = "EmuNAS"
-VERSION = "3.3.1"
+VERSION = "3.3.2"
 
 GITHUB_REPO = "BirikuSistema/EmuNAS"
 GITHUB_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -310,22 +311,32 @@ TEXT = {
         "saves_title": "Partidas guardadas y Backups",
         "saves_sub": "EmuNAS mantiene tus partidas en local (para jugar sin conexión) y las sincroniza con el NAS cada 5 minutos, creando siempre un backup completo antes de modificar ningún archivo.",
         "saves_paths": "<b>Carpeta local:</b> {local}<br><b>Carpeta en NAS:</b> {nas}<br><b>Backups locales:</b> {backups}",
-        "saves_sync_now": "Sincronizar ahora",
+        "saves_sync_now": "⇄ Sincronizar (Auto)",
+        "saves_btn_upload": "⬆ Subir equipo → NAS",
+        "saves_btn_download": "⬇ Descargar NAS → equipo",
         "saves_backup_now": "Crear backup manual",
         "saves_open_backups": "Abrir carpeta de backups",
         "saves_restore": "Restaurar backup seleccionado",
         "saves_list_lbl": "Snapshots de backup disponibles (más recientes primero):",
         "saves_none": "Aún no hay backups creados.",
-        "saves_sync_busy": "Creando backup previo y sincronizando partidas…",
+        "saves_sync_busy": "Creando backups (equipo + NAS) y sincronizando partidas…",
         "saves_backup_busy": "Creando snapshot de backup de tus partidas…",
         "saves_restore_busy": "Creando backup de seguridad y restaurando partidas…",
-        "saves_sync_res": "Sincronización completada.\n• Copiadas al NAS: {up}\n• Copiadas al equipo: {down}\n• Backup previo: {bak}",
+        "saves_sync_res": "Sincronización completada.\n• Copiadas al NAS: {up}\n• Copiadas al equipo: {down}\n• Backup equipo: {bak}\n• Backup NAS: {nas_bak}",
         "saves_sync_uptodate": "Tus partidas ya estaban sincronizadas al día (sin cambios).",
         "saves_backup_ok": "Backup creado correctamente:\n{path}",
         "saves_backup_empty": "No hay archivos de partidas en {path} todavía.",
         "saves_restore_confirm": "¿Restaurar el backup «{name}»?\n\nEmuNAS creará primero un backup automático de tus partidas actuales por seguridad antes de restaurar.",
         "saves_restore_ok": "Se han restaurado {count} archivos correctamente desde el backup.",
         "saves_pick_first": "Selecciona un backup de la lista primero.",
+        "saves_init_title": "Primera sincronización de partidas",
+        "saves_init_sub": "Elige qué hacer en esta primera sincronización para «{name}».\nPara evitar cualquier pérdida, EmuNAS creará automáticamente un backup completo de las partidas de este equipo y de las del NAS antes de copiar nada.",
+        "saves_init_upload": "⬆ Subir las partidas de este equipo al NAS (priorizar este equipo)",
+        "saves_init_download": "⬇ Descargar las partidas del NAS a este equipo (priorizar el NAS)",
+        "saves_init_merge": "⇄ Combinar ambas automáticamente (conservar los archivos más recientes)",
+        "saves_init_continue": "Continuar",
+        "saves_confirm_upload": "¿Subir las partidas de este equipo hacia el NAS?\n\nSe creará automáticamente un backup completo tanto de tus partidas locales como de las del NAS antes de sobrescribir ningún archivo.",
+        "saves_confirm_download": "¿Descargar las partidas del NAS hacia este equipo?\n\nSe creará automáticamente un backup completo tanto de tus partidas locales como de las del NAS antes de sobrescribir ningún archivo.",
         "srm_title": "Guía manual: Steam ROM Manager y EmuDeck",
         "srm_share_lbl": "Carpeta del NAS para guardar/cargar parsers de SRM:",
         "srm_export": "Exportar parsers SRM al NAS",
@@ -480,22 +491,32 @@ TEXT = {
         "saves_title": "Saved Games & Backups",
         "saves_sub": "EmuNAS keeps your saves locally (so you can play offline) and syncs them with your NAS every 5 minutes, always creating a full backup snapshot before changing any file.",
         "saves_paths": "<b>Local folder:</b> {local}<br><b>NAS folder:</b> {nas}<br><b>Local backups:</b> {backups}",
-        "saves_sync_now": "Sync now",
+        "saves_sync_now": "⇄ Sync (Auto)",
+        "saves_btn_upload": "⬆ Upload device → NAS",
+        "saves_btn_download": "⬇ Download NAS → device",
         "saves_backup_now": "Create manual backup",
         "saves_open_backups": "Open backups folder",
         "saves_restore": "Restore selected backup",
         "saves_list_lbl": "Available backup snapshots (newest first):",
         "saves_none": "No backups created yet.",
-        "saves_sync_busy": "Creating pre-sync backup and syncing saves…",
+        "saves_sync_busy": "Creating backups (device + NAS) and syncing saves…",
         "saves_backup_busy": "Creating saves backup snapshot…",
         "saves_restore_busy": "Creating safety backup and restoring saves…",
-        "saves_sync_res": "Sync complete.\n• Copied to NAS: {up}\n• Copied to device: {down}\n• Pre-sync backup: {bak}",
+        "saves_sync_res": "Sync complete.\n• Copied to NAS: {up}\n• Copied to device: {down}\n• Device backup: {bak}\n• NAS backup: {nas_bak}",
         "saves_sync_uptodate": "Your saves are already up to date (no changes needed).",
         "saves_backup_ok": "Backup created successfully:\n{path}",
         "saves_backup_empty": "There are no save files in {path} yet.",
         "saves_restore_confirm": "Restore backup «{name}»?\n\nEmuNAS will first create an automatic safety backup of your current saves before restoring.",
         "saves_restore_ok": "Successfully restored {count} files from the backup.",
         "saves_pick_first": "Please select a backup from the list first.",
+        "saves_init_title": "First-time saves sync",
+        "saves_init_sub": "Choose how to run this first saves sync for «{name}».\nTo prevent any data loss, EmuNAS will automatically create a full backup of BOTH this device's saves and the NAS saves before copying anything.",
+        "saves_init_upload": "⬆ Upload saves from this device to the NAS (prefer this device)",
+        "saves_init_download": "⬇ Download saves from the NAS to this device (prefer the NAS)",
+        "saves_init_merge": "⇄ Merge both automatically (keep newest files)",
+        "saves_init_continue": "Continue",
+        "saves_confirm_upload": "Upload saves from this device to the NAS?\n\nA full automatic backup of both your local saves and NAS saves will be created before any file is overwritten.",
+        "saves_confirm_download": "Download saves from the NAS to this device?\n\nA full automatic backup of both your local saves and NAS saves will be created before any file is overwritten.",
         "srm_title": "Manual Guide: Steam ROM Manager & EmuDeck",
         "srm_share_lbl": "NAS share to export/import SRM parsers:",
         "srm_export": "Export SRM parsers to NAS",
@@ -1029,6 +1050,7 @@ def new_share(name="Emulation", proto="nfs") -> dict:
         "sync_bios": False,
         "sync_media": False,
         "dolphin_place": True,
+        "saves_initialized": False,
     }
 
 
@@ -1472,39 +1494,36 @@ def _atomic_copy_file(src: Path, dst: Path):
 
 
 def _prune_old_backups(backup_dir: Path, keep: int = 20):
-    try:
-        archives = sorted(
-            (p for p in backup_dir.iterdir() if p.is_file() and p.name.startswith("saves_") and p.name.endswith(".tar.gz")),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for old in archives[keep:]:
-            old.unlink(missing_ok=True)
-    except OSError:
-        pass
+    for pat in ("saves_*_local_*.tar.gz", "saves_*_NAS_*.tar.gz", "saves_*.tar.gz"):
+        try:
+            if pat == "saves_*.tar.gz":
+                archives = [
+                    p
+                    for p in backup_dir.iterdir()
+                    if p.is_file()
+                    and p.name.startswith("saves_")
+                    and p.name.endswith(".tar.gz")
+                    and "_local_" not in p.name
+                    and "_NAS_" not in p.name
+                ]
+            else:
+                archives = [p for p in backup_dir.glob(pat) if p.is_file()]
+            archives.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in archives[keep:]:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
-def create_saves_backup(
-    local_saves: Path,
-    nas_backups_root: Optional[Path] = None,
-    reason: str = "pre-sync",
-    local_backup_dir: Optional[Path] = None,
-) -> Optional[Path]:
-    files = _walk_saves_files(local_saves)
-    if not files:
-        return None
-    bdir = local_backup_dir or SAVES_BACKUP_DIR
+def _write_tar_snapshot(files: dict, bdir: Path, prefix_name: str) -> Path:
     bdir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    host = _hostname_tag()
-    reason_tag = sanitize_id(reason)
-    name = f"saves_{stamp}_{host}_{reason_tag}.tar.gz"
+    name = f"{prefix_name}.tar.gz"
     out_path = bdir / name
     if out_path.exists():
         idx = 2
-        while (bdir / f"saves_{stamp}_{host}_{reason_tag}_{idx}.tar.gz").exists():
+        while (bdir / f"{prefix_name}_{idx}.tar.gz").exists():
             idx += 1
-        name = f"saves_{stamp}_{host}_{reason_tag}_{idx}.tar.gz"
+        name = f"{prefix_name}_{idx}.tar.gz"
         out_path = bdir / name
 
     fd, tmp = tempfile.mkstemp(prefix=".emunas_bak_", suffix=".tar.gz", dir=str(bdir))
@@ -1520,6 +1539,23 @@ def create_saves_backup(
         raise
 
     _prune_old_backups(bdir, keep=20)
+    return out_path
+
+
+def create_saves_backup(
+    local_saves: Path,
+    nas_backups_root: Optional[Path] = None,
+    reason: str = "pre-sync",
+    local_backup_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    files = _walk_saves_files(local_saves)
+    if not files:
+        return None
+    bdir = local_backup_dir or SAVES_BACKUP_DIR
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    host = _hostname_tag()
+    prefix = f"saves_{stamp}_{host}_local_{sanitize_id(reason)}"
+    out_path = _write_tar_snapshot(files, bdir, prefix)
 
     if nas_backups_root is not None:
         try:
@@ -1533,15 +1569,59 @@ def create_saves_backup(
     return out_path
 
 
+def create_nas_saves_backup(
+    nas_saves: Path,
+    nas_backups_root: Optional[Path] = None,
+    local_backup_dir: Optional[Path] = None,
+    share_id: str = "nas",
+    reason: str = "pre-sync",
+) -> Optional[Path]:
+    files = _walk_saves_files(nas_saves)
+    if not files:
+        return None
+    bdir = local_backup_dir or SAVES_BACKUP_DIR
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    prefix = f"saves_{stamp}_NAS_{sanitize_id(share_id)}_{sanitize_id(reason)}"
+    out_path = _write_tar_snapshot(files, bdir, prefix)
+
+    if nas_backups_root is not None:
+        try:
+            nas_snap_dir = nas_backups_root / "nas_snapshots"
+            nas_snap_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_copy_file(out_path, nas_snap_dir / out_path.name)
+            _prune_old_backups(nas_snap_dir, keep=20)
+        except OSError as e:
+            write_log(f"NAS snapshot copy warning: {e}")
+
+    return out_path
+
+
+def _files_differ(p1: Path, p2: Path) -> bool:
+    try:
+        with open(p1, "rb") as f1, open(p2, "rb") as f2:
+            while True:
+                b1 = f1.read(65536)
+                b2 = f2.read(65536)
+                if b1 != b2:
+                    return True
+                if not b1:
+                    return False
+    except OSError:
+        return True
+
+
 def sync_saves_for_share(
     log,
     cfg: dict,
     s: dict,
     force_backup: bool = False,
+    direction: str = "auto",
     local_saves_override: Optional[Path] = None,
     local_backup_dir: Optional[Path] = None,
     require_mount_check: bool = True,
 ) -> dict:
+    if direction not in ("auto", "upload", "download"):
+        raise ValueError(f"Invalid saves sync direction: {direction}")
     if require_mount_check:
         mp = share_mountpoint(s)
         if not trigger_and_verify_mount(s, timeout_sec=15) or not is_net_mounted(mp):
@@ -1561,25 +1641,58 @@ def sync_saves_for_share(
     for rel in sorted(set(loc_files) | set(nas_files)):
         in_loc = rel in loc_files
         in_nas = rel in nas_files
-        if in_loc and not in_nas:
-            to_nas.append((rel, loc_files[rel], nas_saves / rel, False))
-        elif in_nas and not in_loc:
-            to_local.append((rel, nas_files[rel], local_saves / rel, False))
+        if direction == "upload":
+            if in_loc and not in_nas:
+                to_nas.append((rel, loc_files[rel], nas_saves / rel, False))
+            elif in_loc and in_nas:
+                st_l = os.stat(loc_files[rel])
+                st_n = os.stat(nas_files[rel])
+                if (
+                    st_l.st_size != st_n.st_size
+                    or abs(st_l.st_mtime - st_n.st_mtime) > 2.0
+                    or (st_l.st_size <= 32 * 1024 * 1024 and _files_differ(loc_files[rel], nas_files[rel]))
+                ):
+                    to_nas.append((rel, loc_files[rel], nas_saves / rel, True))
+        elif direction == "download":
+            if in_nas and not in_loc:
+                to_local.append((rel, nas_files[rel], local_saves / rel, False))
+            elif in_loc and in_nas:
+                st_l = os.stat(loc_files[rel])
+                st_n = os.stat(nas_files[rel])
+                if (
+                    st_l.st_size != st_n.st_size
+                    or abs(st_l.st_mtime - st_n.st_mtime) > 2.0
+                    or (st_l.st_size <= 32 * 1024 * 1024 and _files_differ(loc_files[rel], nas_files[rel]))
+                ):
+                    to_local.append((rel, nas_files[rel], local_saves / rel, True))
         else:
-            st_l = os.stat(loc_files[rel])
-            st_n = os.stat(nas_files[rel])
-            dt = st_l.st_mtime - st_n.st_mtime
-            if abs(dt) <= 2.0 and st_l.st_size == st_n.st_size:
-                continue
-            if dt > 2.0 or (abs(dt) <= 2.0 and st_l.st_mtime >= st_n.st_mtime):
-                to_nas.append((rel, loc_files[rel], nas_saves / rel, True))
+            if in_loc and not in_nas:
+                to_nas.append((rel, loc_files[rel], nas_saves / rel, False))
+            elif in_nas and not in_loc:
+                to_local.append((rel, nas_files[rel], local_saves / rel, False))
             else:
-                to_local.append((rel, nas_files[rel], local_saves / rel, True))
+                st_l = os.stat(loc_files[rel])
+                st_n = os.stat(nas_files[rel])
+                dt = st_l.st_mtime - st_n.st_mtime
+                if abs(dt) <= 2.0 and st_l.st_size == st_n.st_size:
+                    continue
+                if dt > 2.0 or (abs(dt) <= 2.0 and st_l.st_mtime >= st_n.st_mtime):
+                    to_nas.append((rel, loc_files[rel], nas_saves / rel, True))
+                else:
+                    to_local.append((rel, nas_files[rel], local_saves / rel, True))
 
-    backup_path = None
+    local_bak, nas_bak = None, None
     if to_nas or to_local or force_backup:
         log(f"Backup ({s['name']})...")
-        backup_path = create_saves_backup(local_saves, nas_backups_root, reason="pre-sync", local_backup_dir=bdir)
+        reason = f"pre-{direction}"
+        local_bak = create_saves_backup(local_saves, nas_backups_root, reason=reason, local_backup_dir=bdir)
+        nas_bak = create_nas_saves_backup(
+            nas_saves,
+            nas_backups_root,
+            local_backup_dir=bdir,
+            share_id=s["id"],
+            reason=reason,
+        )
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     host = _hostname_tag()
@@ -1610,7 +1723,10 @@ def sync_saves_for_share(
     return {
         "uploaded": len(to_nas),
         "downloaded": len(to_local),
-        "backup": str(backup_path) if backup_path else "",
+        "backup": str(local_bak or nas_bak or ""),
+        "local_backup": str(local_bak) if local_bak else "",
+        "nas_backup": str(nas_bak) if nas_bak else "",
+        "direction": direction,
     }
 
 
@@ -2147,7 +2263,14 @@ def trigger_and_verify_mount(s: dict, timeout_sec: int = 20) -> bool:
     return is_net_mounted(mp) and src.is_dir()
 
 
-def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_deps: bool = False):
+def apply_config(
+    log,
+    root: Root,
+    cfg: dict,
+    smb_password: str = None,
+    force_deps: bool = False,
+    initial_saves_directions: Optional[dict] = None,
+):
     if not cfg.get("roms_path"):
         cfg["roms_path"] = detect_roms_path()
     shares = cfg["shares"]
@@ -2216,8 +2339,17 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_dep
     mounted_map = dict(results)
     for s in shares:
         if s.get("sync_saves") and mounted_map.get(s["name"]):
+            direction = (initial_saves_directions or {}).get(s["id"]) or s.get("initial_saves_direction") or "auto"
             try:
-                sync_saves_for_share(log, cfg, s)
+                sync_saves_for_share(
+                    log,
+                    cfg,
+                    s,
+                    force_backup=not bool(s.get("saves_initialized")),
+                    direction=direction,
+                )
+                s["saves_initialized"] = True
+                s.pop("initial_saves_direction", None)
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{s['name']} (saves): {e}")
 
@@ -2486,21 +2618,139 @@ if QtWidgets is not None:
             "border-radius:12px; padding:5px 12px; font-size:12px; font-weight:600;"
         )
 
-    class Task(QtCore.QThread):
+    class Task(QtCore.QObject):
+        _sig_message = Signal(str)
+        _sig_ok = Signal(object)
+        _sig_fail = Signal(str)
+        _sig_finished = Signal()
+
         message = Signal(str)
         ok = Signal(object)
         fail = Signal(str)
+        finished = Signal()
 
-        def __init__(self, fn, args, mutating: bool = True):
-            super().__init__()
+        def __init__(self, fn, args, mutating: bool = True, parent=None):
+            super().__init__(parent)
             self.fn, self.args, self.mutating = fn, args, mutating
+            self._running = False
+            self._cancelled = False
+            self._thread = None
+            self._sig_message.connect(self._on_msg, Qt.ConnectionType.QueuedConnection)
+            self._sig_ok.connect(self._on_ok, Qt.ConnectionType.QueuedConnection)
+            self._sig_fail.connect(self._on_fail, Qt.ConnectionType.QueuedConnection)
+            self._sig_finished.connect(self._on_fin, Qt.ConnectionType.QueuedConnection)
 
-        def run(self):
+        def _on_msg(self, m: str):
+            if not self._cancelled:
+                self.message.emit(m)
+
+        def _on_ok(self, res):
+            if not self._cancelled:
+                self.ok.emit(res)
+
+        def _on_fail(self, err: str):
+            if not self._cancelled:
+                self.fail.emit(err)
+
+        def _on_fin(self):
+            if not self._cancelled:
+                self.finished.emit()
+
+        def start(self):
+            self._running = True
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+        def isRunning(self) -> bool:
+            return self._running or (self._thread is not None and self._thread.is_alive())
+
+        def wait(self, timeout_ms: int = 1500) -> bool:
+            if self._thread is not None and self._thread.is_alive():
+                self._thread.join(timeout=max(0.0, timeout_ms / 1000.0))
+            return not self.isRunning()
+
+        def cancel(self):
+            self._cancelled = True
+
+        def _emit_msg(self, m: str):
+            if not self._cancelled:
+                self._sig_message.emit(str(m))
+
+        def _run(self):
             try:
-                self.ok.emit(self.fn(self.message.emit, *self.args))
+                res = self.fn(self._emit_msg, *self.args)
+                if not self._cancelled:
+                    self._sig_ok.emit(res)
             except Exception as e:  # noqa: BLE001
                 write_log(traceback.format_exc())
-                self.fail.emit(str(e))
+                if not self._cancelled:
+                    self._sig_fail.emit(str(e))
+            finally:
+                self._running = False
+                if not self._cancelled:
+                    self._sig_finished.emit()
+
+    class InitialSavesDialog(QtWidgets.QDialog):
+        """Prompts user on first saves sync whether to upload local saves, download NAS saves, or merge."""
+
+        def __init__(self, parent, tr_fn, share_name: str, app_icon: "QtGui.QIcon" = None):
+            super().__init__(parent)
+            self.tr_fn = tr_fn
+            self.setWindowTitle(tr_fn("saves_init_title"))
+            if app_icon is not None:
+                self.setWindowIcon(app_icon)
+            self.resize(560, 290)
+
+            lay = QtWidgets.QVBoxLayout(self)
+            lay.setContentsMargins(24, 22, 24, 20)
+            lay.setSpacing(14)
+
+            title = QtWidgets.QLabel(tr_fn("saves_init_title"))
+            title.setObjectName("SectionTitle")
+            lay.addWidget(title)
+
+            sub = QtWidgets.QLabel(tr_fn("saves_init_sub").format(name=share_name))
+            sub.setObjectName("Muted")
+            sub.setWordWrap(True)
+            lay.addWidget(sub)
+
+            card = QtWidgets.QFrame()
+            card.setObjectName("Card")
+            cl = QtWidgets.QVBoxLayout(card)
+            cl.setContentsMargins(16, 14, 16, 14)
+            cl.setSpacing(10)
+
+            self.r_upload = QtWidgets.QRadioButton(tr_fn("saves_init_upload"))
+            self.r_download = QtWidgets.QRadioButton(tr_fn("saves_init_download"))
+            self.r_merge = QtWidgets.QRadioButton(tr_fn("saves_init_merge"))
+            self.r_merge.setChecked(True)
+            cl.addWidget(self.r_upload)
+            cl.addWidget(self.r_download)
+            cl.addWidget(self.r_merge)
+            lay.addWidget(card)
+
+            bot = QtWidgets.QHBoxLayout()
+            b_cancel = QtWidgets.QPushButton(tr_fn("cancel"))
+            b_cancel.setObjectName("SubtleBtn")
+            b_cancel.clicked.connect(self.reject)
+            b_ok = QtWidgets.QPushButton(tr_fn("saves_init_continue"))
+            b_ok.setObjectName("PrimaryBtn")
+            b_ok.clicked.connect(self.accept)
+            bot.addWidget(b_cancel)
+            bot.addStretch()
+            bot.addWidget(b_ok)
+            lay.addLayout(bot)
+
+        def selected_direction(self) -> str:
+            if self.r_upload.isChecked():
+                return "upload"
+            if self.r_download.isChecked():
+                return "download"
+            return "auto"
+
+    def prompt_initial_saves_direction(parent, tr_fn, share_name: str, app_icon=None) -> Optional[str]:
+        dlg = InitialSavesDialog(parent, tr_fn, share_name, app_icon=app_icon)
+        return dlg.selected_direction() if dlg.exec() else None
 
     class SetupWizard(QtWidgets.QDialog):
         """Clean 3-step Guided Wizard that keeps MainWindow free of clutter and avoids mutating cfg until accepted."""
@@ -2901,6 +3151,19 @@ if QtWidgets is not None:
                 self.share["sync_media"] = sync_media
                 if sync_saves:
                     self.share["read_only"] = False
+                    if not self.share.get("saves_initialized"):
+                        choice = prompt_initial_saves_direction(
+                            self,
+                            self.tr_fn,
+                            self.share["name"],
+                            app_icon=self.main.app_icon,
+                        )
+                        if choice is None:
+                            return
+                        self.share["initial_saves_direction"] = choice
+                else:
+                    self.share["saves_initialized"] = False
+                    self.share.pop("initial_saves_direction", None)
                 self._assign_share_id()
                 self.accept()
 
@@ -3052,11 +3315,24 @@ if QtWidgets is not None:
             pl.addWidget(lbl_paths)
             lay.addWidget(paths_card)
 
-            act_row = QtWidgets.QHBoxLayout()
+            sync_row = QtWidgets.QHBoxLayout()
             b_sync = QtWidgets.QPushButton(self.tr_fn("saves_sync_now"))
             b_sync.setObjectName("PrimaryBtn")
             b_sync.clicked.connect(self.on_sync_now)
 
+            b_up = QtWidgets.QPushButton(self.tr_fn("saves_btn_upload"))
+            b_up.clicked.connect(lambda: self.on_directional_sync("upload"))
+
+            b_down = QtWidgets.QPushButton(self.tr_fn("saves_btn_download"))
+            b_down.clicked.connect(lambda: self.on_directional_sync("download"))
+
+            sync_row.addWidget(b_sync)
+            sync_row.addWidget(b_up)
+            sync_row.addWidget(b_down)
+            sync_row.addStretch()
+            lay.addLayout(sync_row)
+
+            act_row = QtWidgets.QHBoxLayout()
             b_bak = QtWidgets.QPushButton(self.tr_fn("saves_backup_now"))
             b_bak.clicked.connect(self.on_backup_now)
 
@@ -3064,7 +3340,6 @@ if QtWidgets is not None:
             b_open.setObjectName("SubtleBtn")
             b_open.clicked.connect(lambda: (SAVES_BACKUP_DIR.mkdir(parents=True, exist_ok=True), open_in_file_manager(SAVES_BACKUP_DIR)))
 
-            act_row.addWidget(b_sync)
             act_row.addWidget(b_bak)
             act_row.addWidget(b_open)
             act_row.addStretch()
@@ -3106,27 +3381,43 @@ if QtWidgets is not None:
                 it.setData(Qt.ItemDataRole.UserRole, b)
                 self.bak_list.addItem(it)
 
-        def on_sync_now(self):
-            def _done(res):
-                self.refresh_backups()
-                if res["uploaded"] == 0 and res["downloaded"] == 0:
-                    QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_sync_uptodate"))
-                else:
-                    QtWidgets.QMessageBox.information(
-                        self,
-                        APP_TITLE,
-                        self.tr_fn("saves_sync_res").format(
-                            up=res["uploaded"],
-                            down=res["downloaded"],
-                            bak=res["backup"] or "—",
-                        ),
-                    )
+        def _show_sync_result(self, res: dict):
+            self.refresh_backups()
+            if res["uploaded"] == 0 and res["downloaded"] == 0:
+                QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_sync_uptodate"))
+            else:
+                QtWidgets.QMessageBox.information(
+                    self,
+                    APP_TITLE,
+                    self.tr_fn("saves_sync_res").format(
+                        up=res["uploaded"],
+                        down=res["downloaded"],
+                        bak=res.get("local_backup") or res.get("backup") or "—",
+                        nas_bak=res.get("nas_backup") or "—",
+                    ),
+                )
 
+        def on_sync_now(self):
             self.main.run_task(
                 self.tr_fn("saves_sync_busy"),
                 sync_saves_for_share,
-                (self.main.cfg, self.share, False),
-                _done,
+                (self.main.cfg, self.share, False, "auto"),
+                self._show_sync_result,
+                parent=self,
+            )
+
+        def on_directional_sync(self, direction: str):
+            prompt_key = "saves_confirm_upload" if direction == "upload" else "saves_confirm_download"
+            if (
+                QtWidgets.QMessageBox.question(self, APP_TITLE, self.tr_fn(prompt_key))
+                != QtWidgets.QMessageBox.StandardButton.Yes
+            ):
+                return
+            self.main.run_task(
+                self.tr_fn("saves_sync_busy"),
+                sync_saves_for_share,
+                (self.main.cfg, self.share, True, direction),
+                self._show_sync_result,
                 parent=self,
             )
 
@@ -3134,9 +3425,17 @@ if QtWidgets is not None:
             def _do_backup(log):
                 local_saves = detect_saves_path(self.main.cfg)
                 nas_root = None
+                nas_bak = None
                 if trigger_and_verify_mount(self.share, timeout_sec=8):
                     nas_root = _saves_nas_backups_dir(self.share)
-                return create_saves_backup(local_saves, nas_root, reason="manual")
+                    nas_bak = create_nas_saves_backup(
+                        _saves_nas_dir(self.share),
+                        nas_root,
+                        share_id=self.share["id"],
+                        reason="manual",
+                    )
+                loc_bak = create_saves_backup(local_saves, nas_root, reason="manual")
+                return loc_bak or nas_bak
 
             def _done(path):
                 self.refresh_backups()
@@ -3878,8 +4177,11 @@ if QtWidgets is not None:
                 e.ignore()
                 return
             for t in list(self.tasks):
+                t.cancel()
                 if t.isRunning():
-                    t.wait(1500)
+                    t.wait(300)
+            if self.single is not None:
+                self.single.cleanup()
             e.accept()
 
 
@@ -4011,12 +4313,20 @@ class SingleInstance:
 
     def cleanup(self):
         try:
+            if self.timer is not None:
+                self.timer.stop()
+                self.timer = None
+        except RuntimeError:
+            self.timer = None
+        try:
             if self.server:
                 self.server.close()
+                self.server = None
             if os.path.exists(self.sock_path):
                 os.unlink(self.sock_path)
             if self.lock_file:
                 self.lock_file.close()
+                self.lock_file = None
         except OSError:
             pass
 
@@ -4060,7 +4370,14 @@ def main():
     w = MainWindow(icon, single=single)
     single.watch_window(w)
     w.show()
-    sys.exit(app.exec())
+    rc = app.exec()
+    single.cleanup()
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except OSError:
+        pass
+    os._exit(rc)
 
 
 if __name__ == "__main__":
