@@ -17,15 +17,22 @@ import ipaddress
 import json
 import locale
 import os
+import platform
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Optional
 
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
@@ -42,7 +49,11 @@ if QtCore is not None:
 
 APP_ID = "emunas"
 APP_TITLE = "EmuNAS"
-VERSION = "3.2.0"
+VERSION = "3.3.1"
+
+GITHUB_REPO = "BirikuSistema/EmuNAS"
+GITHUB_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_RAW_PY_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/app/emunas_app.py"
 
 HOME = Path.home()
 USER = os.environ.get("USER") or getpass.getuser()
@@ -50,14 +61,33 @@ UID, GID = os.getuid(), os.getgid()
 CONF_DIR = HOME / ".config" / "nas-roms"
 CONF_FILE = CONF_DIR / "config.json"
 LOG_FILE = CONF_DIR / "nas-roms.log"
+SAVES_BACKUP_DIR = CONF_DIR / "saves_backups"
+APPIMAGE_PATH_FILE = CONF_DIR / "appimage_path"
 MOUNT_BASE = HOME / "mounts" / "NAS"
+USER_PLACES_FILE = HOME / ".local" / "share" / "user-places.xbel"
+SRM_USER_DATA_DIR = HOME / ".config" / "steam-rom-manager" / "userData"
+SRM_CONFIG_FILE = SRM_USER_DATA_DIR / "userConfigurations.json"
 
 SYS_DIR = "/etc/nas-roms"
 ENSURE_SCRIPT = f"{SYS_DIR}/ensure-deps.sh"
 PKG_FILE = f"{SYS_DIR}/packages"
 CRED_FILE = f"{SYS_DIR}/smb-credentials"
 ENSURE_UNIT = "nas-roms-ensure-deps.service"
+SAVES_SYNC_SERVICE = "nas-roms-saves-sync.service"
+SAVES_SYNC_TIMER = "nas-roms-saves-sync.timer"
 UNIT_DIR = "/etc/systemd/system"
+
+NON_CONSOLE_DIRS = {
+    "bios",
+    "saves",
+    "saves_backups",
+    "storage",
+    "tools",
+    "downloaded_media",
+    "roms",
+    "_emunas_backups",
+    "srm_config",
+}
 
 SYSTEM_NAMES = {
     "3do": "3DO",
@@ -261,6 +291,77 @@ TEXT = {
                        "¿Quieres crear una ahora? Se abrirá una terminal: escríbela dos veces.",
         "sudo_prompt": "Contraseña de administración (sudo) de «{user}»:",
         "sudo_wrong": "Contraseña incorrecta.",
+        "lbl_mode": "Tipo de uso:",
+        "mode_emudeck": "Sincronizar con EmuDeck (ROMs, partidas, BIOS…)",
+        "mode_mount": "Solo conectar carpeta en Dolphin (sin tocar EmuDeck)",
+        "chk_dolphin": "Añadir acceso directo en el panel lateral de Dolphin («Lugares»)",
+        "chk_ro": "Protección Anti-Borrado (montar como Solo Lectura)",
+        "chk_ro_tip": "Impide borrar o modificar juegos accidentalmente desde Dolphin o al desinstalar EmuDeck.",
+        "step_2_next_mount": "Conectar y montar en Dolphin →",
+        "lbl_extra_sync": "Sincronización adicional de EmuDeck (opcional):",
+        "chk_sync_saves": "Partidas guardadas (Emulation/saves) — con backup previo automático antes de sincronizar",
+        "chk_sync_bios": "Carpeta de BIOS compartida (Emulation/bios)",
+        "chk_sync_media": "Carátulas y vídeos de ES-DE (downloaded_media)",
+        "saves_ro_note": "Nota: Al activar la sincronización de partidas, el montaje se configura con escritura para poder guardar los cambios y backups en el NAS.",
+        "badge_ro": "Solo lectura",
+        "badge_dolphin": "Solo Dolphin",
+        "btn_saves": "Partidas / Backups",
+        "btn_srm_guide": "Guía Steam ROM Manager",
+        "saves_title": "Partidas guardadas y Backups",
+        "saves_sub": "EmuNAS mantiene tus partidas en local (para jugar sin conexión) y las sincroniza con el NAS cada 5 minutos, creando siempre un backup completo antes de modificar ningún archivo.",
+        "saves_paths": "<b>Carpeta local:</b> {local}<br><b>Carpeta en NAS:</b> {nas}<br><b>Backups locales:</b> {backups}",
+        "saves_sync_now": "Sincronizar ahora",
+        "saves_backup_now": "Crear backup manual",
+        "saves_open_backups": "Abrir carpeta de backups",
+        "saves_restore": "Restaurar backup seleccionado",
+        "saves_list_lbl": "Snapshots de backup disponibles (más recientes primero):",
+        "saves_none": "Aún no hay backups creados.",
+        "saves_sync_busy": "Creando backup previo y sincronizando partidas…",
+        "saves_backup_busy": "Creando snapshot de backup de tus partidas…",
+        "saves_restore_busy": "Creando backup de seguridad y restaurando partidas…",
+        "saves_sync_res": "Sincronización completada.\n• Copiadas al NAS: {up}\n• Copiadas al equipo: {down}\n• Backup previo: {bak}",
+        "saves_sync_uptodate": "Tus partidas ya estaban sincronizadas al día (sin cambios).",
+        "saves_backup_ok": "Backup creado correctamente:\n{path}",
+        "saves_backup_empty": "No hay archivos de partidas en {path} todavía.",
+        "saves_restore_confirm": "¿Restaurar el backup «{name}»?\n\nEmuNAS creará primero un backup automático de tus partidas actuales por seguridad antes de restaurar.",
+        "saves_restore_ok": "Se han restaurado {count} archivos correctamente desde el backup.",
+        "saves_pick_first": "Selecciona un backup de la lista primero.",
+        "srm_title": "Guía manual: Steam ROM Manager y EmuDeck",
+        "srm_share_lbl": "Carpeta del NAS para guardar/cargar parsers de SRM:",
+        "srm_export": "Exportar parsers SRM al NAS",
+        "srm_import": "Importar parsers SRM del NAS",
+        "srm_export_ok": "Configuración de parsers de Steam ROM Manager guardada en el NAS:\n{path}",
+        "srm_import_confirm": "¿Importar los parsers de Steam ROM Manager desde el NAS?\n\nSe creará una copia de seguridad automática de tu configuración local actual antes de reemplazarla.",
+        "srm_import_ok": "Parsers importados correctamente.\nAbre Steam ROM Manager (con Steam cerrado), revisa las rutas si cambian de usuario y pulsa Parse → Save to Steam.",
+        "srm_not_found_local": "No se encontró el archivo local de parsers de Steam ROM Manager:\n{path}\n\nAbre Steam ROM Manager al menos una vez desde EmuDeck primero.",
+        "srm_not_found_nas": "No hay ninguna configuración exportada en el NAS todavía ({path}).",
+        "srm_no_share": "Configura y monta primero una carpeta de EmuDeck en el NAS.",
+        "srm_guide_html": """
+<h3 style="color:#f8fafc; margin-top:0;">Cómo mantener Steam ROM Manager sincronizado entre dispositivos</h3>
+<p style="color:#cbd5e1;">EmuNAS comparte tus <b>ROMs, BIOS, carátulas y partidas</b> de forma automática, pero los accesos directos de Steam (<code>shortcuts.vdf</code>) deben generarse localmente en cada dispositivo (Steam Deck, Steam Machine, etc.) siguiendo estos pasos:</p>
+<ol style="color:#e2e8f0; line-height:1.55;">
+  <li><b>Usa la misma ruta de ROMs siempre que puedas:</b> En EmuDeck mantén la carpeta estándar (p. ej. <code>~/Emulation/roms</code>) y conecta este mismo NAS con EmuNAS en todos tus dispositivos.</li>
+  <li><b>Cierra Steam por completo antes de usar Steam ROM Manager:</b> En Modo Escritorio, haz clic derecho en el icono de Steam (bandeja del sistema) → <b>Salir de Steam</b>. <i>Si Steam está abierto mientras guardas en SRM, Steam sobrescribirá tus cambios al cerrarse.</i></li>
+  <li><b>Genera tu catálogo manualmente en cada dispositivo:</b>
+    <ul>
+      <li>Abre <b>EmuDeck → Steam ROM Manager</b>.</li>
+      <li>Pulsa <b>Preview</b> → <b>Parse</b> (verás los juegos montados desde tu NAS).</li>
+      <li>Pulsa <b>Save to Steam</b> y espera a que termine el guardado.</li>
+    </ul>
+  </li>
+  <li><b>Reutilizar tus parsers personalizados (opcional):</b> Si has ajustado parsers o excepciones en un equipo, usa <b>«Exportar parsers SRM al NAS»</b> abajo y luego <b>«Importar parsers SRM del NAS»</b> en tu otro dispositivo (si cambia el nombre de usuario entre equipos, verifica la ruta de ROMs en Settings dentro de SRM).</li>
+</ol>
+""",
+        "btn_update": "v{ver} · Buscar actualizaciones",
+        "btn_update_avail": "⬆ Actualizar a v{ver}",
+        "upd_checking": "Buscando actualizaciones en GitHub…",
+        "upd_busy": "Descargando e instalando EmuNAS v{ver}…",
+        "upd_uptodate": "Ya tienes la última versión de EmuNAS (v{ver}).",
+        "upd_avail_title": "<b>Nueva versión disponible: EmuNAS v{ver}</b>",
+        "upd_avail_body": "Versión instalada: v{cur}\nNueva versión: v{new}\n\n¿Descargar e instalar la actualización ahora?",
+        "upd_install_btn": "Actualizar ahora",
+        "upd_done": "EmuNAS se ha actualizado correctamente a la versión v{ver}.\n\n¿Quieres reiniciar la aplicación ahora para usar la nueva versión?",
+        "upd_err": "No se pudo comprobar si hay actualizaciones:\n{err}",
     },
     "en": {
         "subtitle": "Your NAS game folders seamlessly synced with EmuDeck",
@@ -360,6 +461,77 @@ TEXT = {
                        "Create one now? A terminal will open: type your new password twice.",
         "sudo_prompt": "Administrator (sudo) password for «{user}»:",
         "sudo_wrong": "Incorrect password.",
+        "lbl_mode": "Usage mode:",
+        "mode_emudeck": "Sync with EmuDeck (ROMs, saves, BIOS…)",
+        "mode_mount": "Mount folder for Dolphin only (do not touch EmuDeck)",
+        "chk_dolphin": "Add shortcut to Dolphin's «Places» sidebar",
+        "chk_ro": "Anti-Deletion Protection (mount as Read-Only)",
+        "chk_ro_tip": "Prevents deleting or modifying games accidentally from Dolphin or when uninstalling EmuDeck.",
+        "step_2_next_mount": "Connect & mount in Dolphin →",
+        "lbl_extra_sync": "Additional EmuDeck sync (optional):",
+        "chk_sync_saves": "Saved games (Emulation/saves) — automatic pre-sync backup before every sync",
+        "chk_sync_bios": "Shared BIOS folder (Emulation/bios)",
+        "chk_sync_media": "ES-DE artwork & videos (downloaded_media)",
+        "saves_ro_note": "Note: Enabling saves sync configures this mount as read-write so backups and saves can be written to the NAS.",
+        "badge_ro": "Read-only",
+        "badge_dolphin": "Dolphin only",
+        "btn_saves": "Saves / Backups",
+        "btn_srm_guide": "Steam ROM Manager Guide",
+        "saves_title": "Saved Games & Backups",
+        "saves_sub": "EmuNAS keeps your saves locally (so you can play offline) and syncs them with your NAS every 5 minutes, always creating a full backup snapshot before changing any file.",
+        "saves_paths": "<b>Local folder:</b> {local}<br><b>NAS folder:</b> {nas}<br><b>Local backups:</b> {backups}",
+        "saves_sync_now": "Sync now",
+        "saves_backup_now": "Create manual backup",
+        "saves_open_backups": "Open backups folder",
+        "saves_restore": "Restore selected backup",
+        "saves_list_lbl": "Available backup snapshots (newest first):",
+        "saves_none": "No backups created yet.",
+        "saves_sync_busy": "Creating pre-sync backup and syncing saves…",
+        "saves_backup_busy": "Creating saves backup snapshot…",
+        "saves_restore_busy": "Creating safety backup and restoring saves…",
+        "saves_sync_res": "Sync complete.\n• Copied to NAS: {up}\n• Copied to device: {down}\n• Pre-sync backup: {bak}",
+        "saves_sync_uptodate": "Your saves are already up to date (no changes needed).",
+        "saves_backup_ok": "Backup created successfully:\n{path}",
+        "saves_backup_empty": "There are no save files in {path} yet.",
+        "saves_restore_confirm": "Restore backup «{name}»?\n\nEmuNAS will first create an automatic safety backup of your current saves before restoring.",
+        "saves_restore_ok": "Successfully restored {count} files from the backup.",
+        "saves_pick_first": "Please select a backup from the list first.",
+        "srm_title": "Manual Guide: Steam ROM Manager & EmuDeck",
+        "srm_share_lbl": "NAS share to export/import SRM parsers:",
+        "srm_export": "Export SRM parsers to NAS",
+        "srm_import": "Import SRM parsers from NAS",
+        "srm_export_ok": "Steam ROM Manager parser config saved to NAS:\n{path}",
+        "srm_import_confirm": "Import Steam ROM Manager parsers from the NAS?\n\nAn automatic backup of your current local configuration will be created before replacing it.",
+        "srm_import_ok": "Parsers imported successfully.\nOpen Steam ROM Manager (with Steam closed), verify paths if usernames differ, and click Parse → Save to Steam.",
+        "srm_not_found_local": "Local Steam ROM Manager parser config not found:\n{path}\n\nOpen Steam ROM Manager at least once from EmuDeck first.",
+        "srm_not_found_nas": "No exported configuration found on the NAS yet ({path}).",
+        "srm_no_share": "Configure and mount an EmuDeck NAS share first.",
+        "srm_guide_html": """
+<h3 style="color:#f8fafc; margin-top:0;">How to keep Steam ROM Manager in sync across devices</h3>
+<p style="color:#cbd5e1;">EmuNAS shares your <b>ROMs, BIOS, artwork, and saves</b> automatically, while Steam shortcuts (<code>shortcuts.vdf</code>) must be generated locally on each device (Steam Deck, Steam Machine, etc.) following these steps:</p>
+<ol style="color:#e2e8f0; line-height:1.55;">
+  <li><b>Keep the same ROMs path when possible:</b> Keep EmuDeck's standard folder (e.g. <code>~/Emulation/roms</code>) and connect the same NAS with EmuNAS on each device.</li>
+  <li><b>Completely close Steam before running Steam ROM Manager:</b> In Desktop Mode, right-click the Steam tray icon → <b>Exit Steam</b>. <i>If Steam stays open while saving in SRM, Steam will overwrite your shortcuts on exit.</i></li>
+  <li><b>Generate your library manually on each device:</b>
+    <ul>
+      <li>Open <b>EmuDeck → Steam ROM Manager</b>.</li>
+      <li>Click <b>Preview</b> → <b>Parse</b> (your NAS-mounted games will appear).</li>
+      <li>Click <b>Save to Steam</b> and wait for saving to finish.</li>
+    </ul>
+  </li>
+  <li><b>Reuse custom parser settings (optional):</b> If you tweaked parsers on one device, use <b>«Export SRM parsers to NAS»</b> below and then <b>«Import SRM parsers from NAS»</b> on your other device (if usernames differ across machines, verify ROMs path in SRM Settings).</li>
+</ol>
+""",
+        "btn_update": "v{ver} · Check for updates",
+        "btn_update_avail": "⬆ Update to v{ver}",
+        "upd_checking": "Checking GitHub for updates…",
+        "upd_busy": "Downloading and installing EmuNAS v{ver}…",
+        "upd_uptodate": "You are running the latest version of EmuNAS (v{ver}).",
+        "upd_avail_title": "<b>Update available: EmuNAS v{ver}</b>",
+        "upd_avail_body": "Installed version: v{cur}\nNew version: v{new}\n\nDownload and install this update now?",
+        "upd_install_btn": "Update now",
+        "upd_done": "EmuNAS has been updated to v{ver}.\n\nRestart the application now to load the new version?",
+        "upd_err": "Could not check for updates:\n{err}",
     },
 }
 
@@ -400,13 +572,21 @@ QLabel#Muted {
     color: #8b98a9;
     font-size: 12px;
 }
-QLineEdit, QComboBox, QPlainTextEdit {
+QLineEdit, QComboBox, QPlainTextEdit, QTextBrowser {
     background-color: #0b0f16;
     border: 1px solid #263244;
     border-radius: 8px;
     padding: 8px 12px;
     color: #f0f6fc;
     selection-background-color: #2563eb;
+}
+QFrame#SubCard {
+    background-color: #101722;
+    border: 1px solid #1f2d40;
+    border-radius: 8px;
+}
+QCheckBox, QRadioButton {
+    spacing: 8px;
 }
 QLineEdit:focus, QComboBox:focus {
     border-color: #3b82f6;
@@ -844,6 +1024,11 @@ def new_share(name="Emulation", proto="nfs") -> dict:
         "systems": [],
         "target": "",
         "vers": "",
+        "read_only": False,
+        "sync_saves": False,
+        "sync_bios": False,
+        "sync_media": False,
+        "dolphin_place": True,
     }
 
 
@@ -854,6 +1039,14 @@ def share_mountpoint(s: dict) -> Path:
 def share_source_dir(s: dict) -> Path:
     sub = (s.get("subdir") or "").strip("/")
     return share_mountpoint(s) / sub if sub and sub != "." else share_mountpoint(s)
+
+
+def share_emulation_nas_base(s: dict) -> Path:
+    mp = share_mountpoint(s)
+    src = share_source_dir(s)
+    if src != mp and src.name.lower() == "roms":
+        return src.parent
+    return mp
 
 
 def remote_spec(nas_ip: str, s: dict) -> str:
@@ -871,8 +1064,10 @@ def fstype(s: dict) -> str:
 
 def mount_options(s: dict, vers=None, probe=False, guest_smb=False) -> str:
     v = s.get("vers", "") if vers is None else vers
+    ro = bool(s.get("read_only")) and not bool(s.get("sync_saves")) and not probe
+    rw_flag = "ro" if ro else "rw"
     if s["protocol"] == "nfs":
-        o = "_netdev,rw,exec,noatime,soft,timeo=150,retrans=3"
+        o = f"_netdev,{rw_flag},exec,noatime,soft,timeo=150,retrans=3"
         if v:
             o += f",vers={v}"
         if v == "3":
@@ -881,9 +1076,9 @@ def mount_options(s: dict, vers=None, probe=False, guest_smb=False) -> str:
             o += ",retry=0"
         return o
     if guest_smb:
-        o = f"_netdev,rw,exec,guest,uid={UID},gid={GID},file_mode=0775,dir_mode=0775,iocharset=utf8"
+        o = f"_netdev,{rw_flag},exec,guest,uid={UID},gid={GID},file_mode=0775,dir_mode=0775,iocharset=utf8"
     else:
-        o = f"_netdev,rw,exec,credentials={CRED_FILE},uid={UID},gid={GID},file_mode=0775,dir_mode=0775,iocharset=utf8"
+        o = f"_netdev,{rw_flag},exec,credentials={CRED_FILE},uid={UID},gid={GID},file_mode=0775,dir_mode=0775,iocharset=utf8"
     if v:
         o += f",vers={v}"
     return o
@@ -1045,6 +1240,512 @@ TimeoutIdleSec=0
 [Install]
 WantedBy=multi-user.target
 """
+
+
+def _sync_saves_exec_cmd() -> str:
+    launcher = HOME / ".local" / "share" / "nas-roms" / "lanzador.sh"
+    if launcher.exists():
+        return f'"{launcher}" --sync-saves'
+    return f'"{sys.executable}" "{Path(__file__).resolve()}" --sync-saves'
+
+
+def saves_sync_service_content() -> str:
+    return f"""# Generated by {APP_TITLE}
+[Unit]
+Description=EmuNAS: Periodic EmuDeck saves backup and NAS sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={USER}
+Environment=HOME={HOME}
+ExecStart={_sync_saves_exec_cmd()}
+"""
+
+
+def saves_sync_timer_content() -> str:
+    return f"""# Generated by {APP_TITLE}
+[Unit]
+Description=EmuNAS: Sync EmuDeck saves every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+# =============================================================================
+# Dolphin Sidebar (Places) & Saves Backup/Sync Engine
+# =============================================================================
+def _register_xbel_namespaces():
+    ET.register_namespace("bookmark", "http://www.freedesktop.org/standards/desktop-bookmarks")
+    ET.register_namespace("kdepriv", "http://www.kde.org/kdepriv")
+    ET.register_namespace("mime", "http://www.freedesktop.org/standards/shared-mime-info")
+
+
+def _is_emunas_bookmark(bm: ET.Element) -> bool:
+    for elem in bm.iter():
+        tag_name = elem.tag.rsplit("}", 1)[-1]
+        txt = (elem.text or "").strip()
+        if tag_name == "ID" and txt.startswith("emunas-"):
+            return True
+        if tag_name == "emunas_place" and txt.lower() == "true":
+            return True
+    return False
+
+
+def _load_or_create_xbel(places_file: Path):
+    _register_xbel_namespaces()
+    if places_file.is_file() and places_file.stat().st_size > 0:
+        bak = places_file.with_name(places_file.name + ".emunas.bak")
+        if not bak.exists():
+            try:
+                shutil.copy2(str(places_file), str(bak))
+            except OSError:
+                pass
+        tree = ET.parse(places_file)
+        return tree, tree.getroot()
+    root_el = ET.Element("xbel")
+    return ET.ElementTree(root_el), root_el
+
+
+def _write_xbel(tree: ET.ElementTree, root_el: ET.Element, places_file: Path):
+    places_file.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(ET, "indent"):
+        ET.indent(tree, space=" ")
+    xml_body = ET.tostring(root_el, encoding="unicode")
+    content = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xbel>\n' + xml_body + "\n"
+    tmp = places_file.with_suffix(".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(places_file)
+
+
+def _make_emunas_bookmark(s: dict) -> ET.Element:
+    mp = Path(os.path.abspath(str(share_mountpoint(s))))
+    bm = ET.Element("bookmark", {"href": mp.as_uri()})
+    title = ET.SubElement(bm, "title")
+    title.text = f"NAS: {s['name']}"
+    info = ET.SubElement(bm, "info")
+    meta_fd = ET.SubElement(info, "metadata", {"owner": "http://freedesktop.org"})
+    ET.SubElement(meta_fd, "{http://www.freedesktop.org/standards/desktop-bookmarks}icon", {"name": "folder-remote"})
+    meta_kde = ET.SubElement(info, "metadata", {"owner": "http://www.kde.org"})
+    el_id = ET.SubElement(meta_kde, "ID")
+    el_id.text = f"emunas-{s['id']}"
+    el_sys = ET.SubElement(meta_kde, "isSystemItem")
+    el_sys.text = "false"
+    el_em = ET.SubElement(meta_kde, "emunas_place")
+    el_em.text = "true"
+    return bm
+
+
+def sync_dolphin_places(cfg: dict, places_file: Optional[Path] = None):
+    pf = places_file or USER_PLACES_FILE
+    wanted = [s for s in cfg.get("shares", []) if s.get("dolphin_place", True)]
+    if not wanted and not pf.exists():
+        return
+    try:
+        tree, root_el = _load_or_create_xbel(pf)
+    except (ET.ParseError, OSError) as e:
+        write_log(f"Dolphin places skipped: {e}")
+        return
+    for bm in list(root_el.findall("bookmark")):
+        if _is_emunas_bookmark(bm):
+            root_el.remove(bm)
+    for s in wanted:
+        root_el.append(_make_emunas_bookmark(s))
+    try:
+        _write_xbel(tree, root_el, pf)
+    except OSError as e:
+        write_log(f"Could not write Dolphin places: {e}")
+
+
+def remove_all_dolphin_places(places_file: Optional[Path] = None):
+    pf = places_file or USER_PLACES_FILE
+    if not pf.is_file():
+        return
+    try:
+        tree, root_el = _load_or_create_xbel(pf)
+    except (ET.ParseError, OSError):
+        return
+    changed = False
+    for bm in list(root_el.findall("bookmark")):
+        if _is_emunas_bookmark(bm):
+            root_el.remove(bm)
+            changed = True
+    if changed:
+        try:
+            _write_xbel(tree, root_el, pf)
+        except OSError:
+            pass
+
+
+def detect_saves_path(cfg: dict) -> Path:
+    roms = Path(cfg.get("roms_path") or detect_roms_path()).expanduser()
+    return roms.parent / "saves"
+
+
+def _saves_nas_dir(s: dict) -> Path:
+    return share_emulation_nas_base(s) / "saves"
+
+
+def _saves_nas_backups_dir(s: dict) -> Path:
+    return share_emulation_nas_base(s) / "saves_backups"
+
+
+def _hostname_tag() -> str:
+    return sanitize_id(socket.gethostname() or "steamos")
+
+
+def _ignored_save_name(name: str) -> bool:
+    low = name.lower()
+    return (
+        name in (".DS_Store", "Thumbs.db", "desktop.ini")
+        or name.startswith(".emunas")
+        or low.endswith((".tmp", ".bak.tmp", ".part", ".lck"))
+    )
+
+
+def _walk_saves_files(root_dir: Path) -> dict:
+    """Walks root_dir following directory symlinks (with inode cycle guard) and returns {rel_posix: Path}."""
+    result = {}
+    if not root_dir.exists():
+        return result
+    seen_dirs = set()
+    try:
+        st_root = os.stat(root_dir)
+        seen_dirs.add((st_root.st_dev, st_root.st_ino))
+    except OSError:
+        return result
+
+    def _walk(cur_dir: Path, rel_prefix: str):
+        try:
+            entries = sorted(os.scandir(cur_dir), key=lambda e: e.name)
+        except OSError:
+            return
+        for entry in entries:
+            name = entry.name
+            if _ignored_save_name(name):
+                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            full_path = cur_dir / name
+            try:
+                st = os.stat(full_path)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                key = (st.st_dev, st.st_ino)
+                if key in seen_dirs:
+                    continue
+                seen_dirs.add(key)
+                _walk(full_path, rel)
+            elif stat.S_ISREG(st.st_mode):
+                result[rel] = full_path
+
+    _walk(root_dir, "")
+    return result
+
+
+def _atomic_copy_file(src: Path, dst: Path):
+    if not dst.parent.is_dir():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".emunas_tmp_", dir=str(dst.parent))
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        shutil.copyfile(str(src), str(tmp_path))
+        try:
+            shutil.copystat(str(src), str(tmp_path))
+        except OSError:
+            try:
+                st = os.stat(src)
+                os.utime(tmp_path, (st.st_atime, st.st_mtime))
+            except OSError:
+                pass
+        os.replace(str(tmp_path), str(dst))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _prune_old_backups(backup_dir: Path, keep: int = 20):
+    try:
+        archives = sorted(
+            (p for p in backup_dir.iterdir() if p.is_file() and p.name.startswith("saves_") and p.name.endswith(".tar.gz")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for old in archives[keep:]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def create_saves_backup(
+    local_saves: Path,
+    nas_backups_root: Optional[Path] = None,
+    reason: str = "pre-sync",
+    local_backup_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    files = _walk_saves_files(local_saves)
+    if not files:
+        return None
+    bdir = local_backup_dir or SAVES_BACKUP_DIR
+    bdir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    host = _hostname_tag()
+    reason_tag = sanitize_id(reason)
+    name = f"saves_{stamp}_{host}_{reason_tag}.tar.gz"
+    out_path = bdir / name
+    if out_path.exists():
+        idx = 2
+        while (bdir / f"saves_{stamp}_{host}_{reason_tag}_{idx}.tar.gz").exists():
+            idx += 1
+        name = f"saves_{stamp}_{host}_{reason_tag}_{idx}.tar.gz"
+        out_path = bdir / name
+
+    fd, tmp = tempfile.mkstemp(prefix=".emunas_bak_", suffix=".tar.gz", dir=str(bdir))
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        with tarfile.open(tmp_path, "w:gz") as tf:
+            for rel, src_file in sorted(files.items()):
+                tf.add(str(src_file), arcname=rel, recursive=False)
+        os.replace(str(tmp_path), str(out_path))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    _prune_old_backups(bdir, keep=20)
+
+    if nas_backups_root is not None:
+        try:
+            nas_host_dir = nas_backups_root / host
+            nas_host_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_copy_file(out_path, nas_host_dir / out_path.name)
+            _prune_old_backups(nas_host_dir, keep=20)
+        except OSError as e:
+            write_log(f"NAS backup copy warning: {e}")
+
+    return out_path
+
+
+def sync_saves_for_share(
+    log,
+    cfg: dict,
+    s: dict,
+    force_backup: bool = False,
+    local_saves_override: Optional[Path] = None,
+    local_backup_dir: Optional[Path] = None,
+    require_mount_check: bool = True,
+) -> dict:
+    if require_mount_check:
+        mp = share_mountpoint(s)
+        if not trigger_and_verify_mount(s, timeout_sec=15) or not is_net_mounted(mp):
+            raise RuntimeError(f"NAS share «{s['name']}» is not mounted.")
+
+    local_saves = local_saves_override or detect_saves_path(cfg)
+    local_saves.mkdir(parents=True, exist_ok=True)
+    nas_saves = _saves_nas_dir(s)
+    nas_backups_root = _saves_nas_backups_dir(s)
+    nas_saves.mkdir(parents=True, exist_ok=True)
+    bdir = local_backup_dir or SAVES_BACKUP_DIR
+
+    loc_files = _walk_saves_files(local_saves)
+    nas_files = _walk_saves_files(nas_saves)
+
+    to_nas, to_local = [], []
+    for rel in sorted(set(loc_files) | set(nas_files)):
+        in_loc = rel in loc_files
+        in_nas = rel in nas_files
+        if in_loc and not in_nas:
+            to_nas.append((rel, loc_files[rel], nas_saves / rel, False))
+        elif in_nas and not in_loc:
+            to_local.append((rel, nas_files[rel], local_saves / rel, False))
+        else:
+            st_l = os.stat(loc_files[rel])
+            st_n = os.stat(nas_files[rel])
+            dt = st_l.st_mtime - st_n.st_mtime
+            if abs(dt) <= 2.0 and st_l.st_size == st_n.st_size:
+                continue
+            if dt > 2.0 or (abs(dt) <= 2.0 and st_l.st_mtime >= st_n.st_mtime):
+                to_nas.append((rel, loc_files[rel], nas_saves / rel, True))
+            else:
+                to_local.append((rel, nas_files[rel], local_saves / rel, True))
+
+    backup_path = None
+    if to_nas or to_local or force_backup:
+        log(f"Backup ({s['name']})...")
+        backup_path = create_saves_backup(local_saves, nas_backups_root, reason="pre-sync", local_backup_dir=bdir)
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    host = _hostname_tag()
+    nas_over_dir = nas_backups_root / "overwritten" / f"{stamp}_{host}"
+    loc_over_dir = bdir / "overwritten" / stamp
+
+    if to_nas or to_local:
+        log(f"Sync saves ({s['name']})...")
+
+    for rel, src_f, dst_f, overwrite in to_nas:
+        if overwrite and dst_f.exists():
+            try:
+                _atomic_copy_file(dst_f, nas_over_dir / rel)
+                _atomic_copy_file(dst_f, loc_over_dir / rel)
+            except OSError as e:
+                write_log(f"Overwritten backup warning ({rel}): {e}")
+        _atomic_copy_file(src_f, dst_f)
+
+    for rel, src_f, dst_f, overwrite in to_local:
+        if overwrite and dst_f.exists():
+            try:
+                _atomic_copy_file(dst_f, nas_over_dir / rel)
+                _atomic_copy_file(dst_f, loc_over_dir / rel)
+            except OSError as e:
+                write_log(f"Overwritten backup warning ({rel}): {e}")
+        _atomic_copy_file(src_f, dst_f)
+
+    return {
+        "uploaded": len(to_nas),
+        "downloaded": len(to_local),
+        "backup": str(backup_path) if backup_path else "",
+    }
+
+
+def list_saves_backups(cfg: dict, local_backup_dir: Optional[Path] = None, require_mounted: bool = True) -> list:
+    bdir = local_backup_dir or SAVES_BACKUP_DIR
+    seen_names = set()
+    items = []
+
+    def _scan(d: Path, loc_label: str):
+        if not d.is_dir():
+            return
+        try:
+            for p in d.rglob("saves_*.tar.gz"):
+                if not p.is_file() or p.name in seen_names:
+                    continue
+                seen_names.add(p.name)
+                try:
+                    st = p.stat()
+                    items.append({
+                        "name": p.name,
+                        "path": str(p),
+                        "location": loc_label,
+                        "mtime": st.st_mtime,
+                        "size": st.st_size,
+                    })
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    _scan(bdir, "Local")
+    for s in cfg.get("shares", []):
+        if s.get("sync_saves") and (not require_mounted or is_net_mounted(share_mountpoint(s))):
+            _scan(_saves_nas_backups_dir(s), f"NAS ({s['name']})")
+
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return items
+
+
+def restore_saves_backup(
+    log,
+    cfg: dict,
+    archive_path: str,
+    local_saves_override: Optional[Path] = None,
+    local_backup_dir: Optional[Path] = None,
+    push_to_nas: bool = True,
+    require_mounted: bool = True,
+) -> int:
+    arc = Path(archive_path)
+    if not arc.is_file():
+        raise RuntimeError(f"Backup archive not found: {arc}")
+    local_saves = local_saves_override or detect_saves_path(cfg)
+    local_saves.mkdir(parents=True, exist_ok=True)
+
+    nas_share = None
+    for s in cfg.get("shares", []):
+        if s.get("sync_saves") and (not require_mounted or is_net_mounted(share_mountpoint(s))):
+            nas_share = s
+            break
+    nas_backups_root = _saves_nas_backups_dir(nas_share) if nas_share else None
+
+    log("Pre-restore backup...")
+    create_saves_backup(local_saves, nas_backups_root, reason="pre-restore", local_backup_dir=local_backup_dir)
+
+    restored_paths = []
+    now = time.time()
+    with tarfile.open(arc, "r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            rel_parts = Path(member.name).parts
+            if not rel_parts or Path(member.name).is_absolute() or ".." in rel_parts:
+                continue
+            dst = local_saves.joinpath(*rel_parts)
+            if not dst.parent.is_dir():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+            src_f = tf.extractfile(member)
+            if src_f is None:
+                continue
+            fd, tmp = tempfile.mkstemp(prefix=".emunas_rst_", dir=str(dst.parent))
+            tmp_path = Path(tmp)
+            try:
+                with os.fdopen(fd, "wb") as out_f:
+                    shutil.copyfileobj(src_f, out_f)
+                os.utime(tmp_path, (now, now))
+                os.replace(str(tmp_path), str(dst))
+                restored_paths.append((Path(*rel_parts).as_posix(), dst))
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+
+    if push_to_nas and nas_share is not None:
+        nas_saves = _saves_nas_dir(nas_share)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        host = _hostname_tag()
+        nas_over_dir = _saves_nas_backups_dir(nas_share) / "overwritten" / f"{stamp}_{host}_restore"
+        for rel, loc_dst in restored_paths:
+            nas_dst = nas_saves / rel
+            try:
+                if nas_dst.exists():
+                    _atomic_copy_file(nas_dst, nas_over_dir / rel)
+                _atomic_copy_file(loc_dst, nas_dst)
+            except OSError as e:
+                write_log(f"Restore NAS push warning ({rel}): {e}")
+
+    return len(restored_paths)
+
+
+def _srm_nas_dir(s: dict) -> Path:
+    return share_emulation_nas_base(s) / "srm_config"
+
+
+def export_srm_config(log, s: dict, srm_file: Optional[Path] = None) -> Path:
+    src = srm_file or SRM_CONFIG_FILE
+    if not src.is_file():
+        raise FileNotFoundError(str(src))
+    dst_dir = _srm_nas_dir(s)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / "userConfigurations.json"
+    _atomic_copy_file(src, dst)
+    return dst
+
+
+def import_srm_config(log, s: dict, srm_file: Optional[Path] = None) -> Path:
+    dst = srm_file or SRM_CONFIG_FILE
+    src = _srm_nas_dir(s) / "userConfigurations.json"
+    if not src.is_file():
+        raise FileNotFoundError(str(src))
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_file():
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        bak = dst.with_name(f"userConfigurations.json.bak.{stamp}")
+        shutil.copy2(str(dst), str(bak))
+    _atomic_copy_file(src, dst)
+    return dst
 
 
 # =============================================================================
@@ -1294,13 +1995,19 @@ def plan_links(cfg: dict) -> dict:
     plan, owner = {}, {}
     for s in cfg["shares"]:
         src = share_source_dir(s)
+        mode = s.get("mode", "systems")
         items = []
-        if s["mode"] == "systems":
-            items = [(roms / sys_, src / sys_, backup_root / sys_, "system", sys_) for sys_ in s["systems"]]
-        elif s["mode"] == "folder" and s.get("target"):
+        if mode == "systems":
+            items = [(roms / sys_, src / sys_, backup_root / sys_, "system", sys_, False) for sys_ in s.get("systems", [])]
+            emu_base = share_emulation_nas_base(s)
+            if s.get("sync_bios"):
+                items.append((roms.parent / "bios", emu_base / "bios", backup_root / "_bios", "folder", f"{s['name']} (BIOS)", True))
+            if s.get("sync_media"):
+                items.append((roms.parent / "tools" / "downloaded_media", emu_base / "downloaded_media", backup_root / "_downloaded_media", "folder", f"{s['name']} (Media)", True))
+        elif mode == "folder" and s.get("target"):
             t = Path(s["target"]).expanduser()
-            items = [(t, src, t.parent / (t.name + ".backup-nas"), "folder", s["name"])]
-        for link, target, backup, kind, label in items:
+            items = [(t, src, t.parent / (t.name + ".backup-nas"), "folder", s["name"], False)]
+        for link, target, backup, kind, label, seed in items:
             if str(link) in plan:
                 raise RuntimeError(f"«{link.name}» is duplicated in «{owner[str(link)]}» and «{s['name']}».")
             plan[str(link)] = {
@@ -1309,6 +2016,7 @@ def plan_links(cfg: dict) -> dict:
                 "backup": str(backup),
                 "kind": kind,
                 "label": label,
+                "seed_to_nas": seed,
             }
             owner[str(link)] = s["name"]
     return plan
@@ -1339,6 +2047,28 @@ def _preserve_emudeck_metadata(local_dir: Path, nas_dir: Path):
                 pass
 
 
+def _seed_local_dir_to_nas(local_dir: Path, nas_dir: Path, log):
+    try:
+        nas_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        write_log(f"Seed skipped (cannot create {nas_dir}): {e}")
+        return
+    if not local_dir.is_dir() or local_dir.is_symlink():
+        return
+    files = _walk_saves_files(local_dir)
+    copied = 0
+    for rel, src_file in files.items():
+        dst_file = nas_dir / rel
+        if not dst_file.exists():
+            try:
+                _atomic_copy_file(src_file, dst_file)
+                copied += 1
+            except OSError as e:
+                write_log(f"Seed warning for {rel}: {e}")
+    if copied:
+        log(f"{nas_dir.name} (+{copied})")
+
+
 def apply_links(log, cfg: dict):
     desired = plan_links(cfg)
     old = {r["link"]: r for r in cfg.get("links", [])}
@@ -1355,13 +2085,21 @@ def apply_links(log, cfg: dict):
                 records.append(old.get(path, rec))
                 continue
             if link.exists() or link.is_symlink():
-                _preserve_emudeck_metadata(link, target)
+                if rec.get("seed_to_nas"):
+                    _seed_local_dir_to_nas(link, target, log)
+                else:
+                    _preserve_emudeck_metadata(link, target)
                 b = Path(rec["backup"])
                 if b.exists() or b.is_symlink():
                     b = b.with_name(f"{b.name}.{stamp}")
                     rec["backup"] = str(b)
                 b.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(link), str(b))
+            elif rec.get("seed_to_nas") and not target.exists():
+                try:
+                    target.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
             link.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(rec["target"], link)
             records.append(rec)
@@ -1415,7 +2153,7 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_dep
     shares = cfg["shares"]
     if shares and not valid_host(cfg["nas_ip"]):
         raise RuntimeError("Invalid NAS IP or hostname.")
-    if any(s["mode"] == "systems" for s in shares):
+    if any(s.get("mode", "systems") == "systems" for s in shares):
         check_symlinks(Path(cfg["roms_path"]).expanduser())
     plan_links(cfg)
 
@@ -1451,10 +2189,21 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_dep
         new_units += [mu, au]
     for u in set(old_units) - set(new_units):
         root.run(["rm", "-f", f"{UNIT_DIR}/{u}"])
+
+    has_saves_sync = any(s.get("sync_saves") for s in shares)
+    if has_saves_sync:
+        root.write_file(f"{UNIT_DIR}/{SAVES_SYNC_SERVICE}", saves_sync_service_content())
+        root.write_file(f"{UNIT_DIR}/{SAVES_SYNC_TIMER}", saves_sync_timer_content())
+    else:
+        root.run(["systemctl", "disable", "--now", SAVES_SYNC_TIMER, SAVES_SYNC_SERVICE])
+        root.run(["rm", "-f", f"{UNIT_DIR}/{SAVES_SYNC_TIMER}", f"{UNIT_DIR}/{SAVES_SYNC_SERVICE}"])
+
     root.run_ok(["systemctl", "daemon-reload"])
     for u in new_units:
         if u.endswith(".automount"):
             root.run_ok(["systemctl", "enable", "--now", u])
+    if has_saves_sync:
+        root.run_ok(["systemctl", "enable", "--now", SAVES_SYNC_TIMER])
     cfg["installed_units"] = new_units
 
     results = []
@@ -1464,6 +2213,15 @@ def apply_config(log, root: Root, cfg: dict, smb_password: str = None, force_dep
         results.append((s["name"], ok))
 
     errors = apply_links(log, cfg)
+    mounted_map = dict(results)
+    for s in shares:
+        if s.get("sync_saves") and mounted_map.get(s["name"]):
+            try:
+                sync_saves_for_share(log, cfg, s)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{s['name']} (saves): {e}")
+
+    sync_dolphin_places(cfg)
     save_cfg(cfg)
     return {"results": results, "errors": errors}
 
@@ -1476,14 +2234,15 @@ def uninstall(log, root: Root, cfg: dict, purge_app: bool = False):
     for rec in cfg.get("links", []):
         undo_link(rec, log)
     cfg["links"] = []
+    remove_all_dolphin_places()
     stop_units(root, cfg.get("installed_units", []))
     for s in cfg["shares"]:
         if is_net_mounted(share_mountpoint(s)):
             root.run(["umount", "-l", str(share_mountpoint(s))])
     for u in cfg.get("installed_units", []):
         root.run(["rm", "-f", f"{UNIT_DIR}/{u}"])
-    root.run(["systemctl", "disable", "--now", ENSURE_UNIT, "nas-roms-ensure-nfs.service"])
-    root.run(["rm", "-f", f"{UNIT_DIR}/{ENSURE_UNIT}", f"{UNIT_DIR}/nas-roms-ensure-nfs.service"])
+    root.run(["systemctl", "disable", "--now", ENSURE_UNIT, "nas-roms-ensure-nfs.service", SAVES_SYNC_TIMER, SAVES_SYNC_SERVICE])
+    root.run(["rm", "-f", f"{UNIT_DIR}/{ENSURE_UNIT}", f"{UNIT_DIR}/nas-roms-ensure-nfs.service", f"{UNIT_DIR}/{SAVES_SYNC_TIMER}", f"{UNIT_DIR}/{SAVES_SYNC_SERVICE}"])
     root.run(["rm", "-rf", SYS_DIR])
     root.run(["systemctl", "daemon-reload"])
     cfg["installed_units"] = []
@@ -1540,6 +2299,183 @@ def get_status(log, cfg: dict):
 
 
 # =============================================================================
+# Self-Updater (GitHub Releases + Raw Script)
+# =============================================================================
+def parse_version(v: str) -> tuple:
+    nums = [int(x) for x in re.findall(r"\d+", str(v or ""))[:3]]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def _http_get_bytes(url: str, timeout: float = 8.0, headers: Optional[dict] = None) -> bytes:
+    hdrs = {"User-Agent": f"{APP_TITLE}/{VERSION}"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def check_for_updates(
+    log=None,
+    timeout: float = 6.0,
+    release_api_url: str = GITHUB_RELEASE_API,
+    raw_py_url: str = GITHUB_RAW_PY_URL,
+) -> dict:
+    rel_ver, rel_notes, appimage_url, rel_script_url = "", "", "", ""
+    raw_ver = ""
+    errs = []
+
+    if release_api_url:
+        try:
+            raw_json = _http_get_bytes(
+                release_api_url,
+                timeout=timeout,
+                headers={"Accept": "application/vnd.github+json"},
+            )
+            data = json.loads(raw_json.decode("utf-8"))
+            tag = (data.get("tag_name") or "").strip()
+            rel_ver = tag.lstrip("vV")
+            rel_notes = (data.get("body") or "").strip()
+            for asset in data.get("assets", []):
+                if asset.get("name") == "EmuNAS-x86_64.AppImage":
+                    appimage_url = asset.get("browser_download_url", "")
+                    break
+            if tag:
+                rel_script_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/app/emunas_app.py"
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            errs.append(str(e))
+
+    if raw_py_url:
+        try:
+            raw_txt = _http_get_bytes(raw_py_url, timeout=timeout).decode("utf-8", errors="replace")
+            m = re.search(r'(?m)^VERSION\s*=\s*["\']([^"\']+)["\']', raw_txt)
+            if m:
+                raw_ver = m.group(1).strip()
+        except (OSError, urllib.error.URLError) as e:
+            errs.append(str(e))
+
+    if not rel_ver and not raw_ver:
+        raise RuntimeError("; ".join(errs) or "Could not reach GitHub.")
+
+    if rel_ver and (not raw_ver or parse_version(rel_ver) >= parse_version(raw_ver)):
+        latest_ver = rel_ver
+        script_url = rel_script_url or raw_py_url
+    else:
+        latest_ver = raw_ver
+        script_url = raw_py_url
+        appimage_url = ""
+        rel_notes = ""
+
+    return {
+        "current": VERSION,
+        "latest": latest_ver,
+        "available": parse_version(latest_ver) > parse_version(VERSION),
+        "appimage_url": appimage_url,
+        "script_url": script_url,
+        "notes": rel_notes,
+    }
+
+
+def _check_updates_silent(log=None):
+    try:
+        return check_for_updates(log=log, timeout=4.0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _atomic_write_bytes(dst: Path, data: bytes, mode: int = 0o755):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".emunas_upd_", dir=str(dst.parent))
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        tmp_path.write_bytes(data)
+        os.chmod(tmp_path, mode)
+        os.replace(str(tmp_path), str(dst))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def perform_update(
+    log,
+    info: Optional[dict] = None,
+    target_py_paths: Optional[list] = None,
+    target_appimage_paths: Optional[list] = None,
+    force_appimage: bool = False,
+) -> dict:
+    if info is None:
+        info = check_for_updates(log=log)
+
+    script_url = info.get("script_url") or GITHUB_RAW_PY_URL
+    if log:
+        log("emunas_app.py")
+    raw_bytes = _http_get_bytes(script_url, timeout=20.0)
+    src_text = raw_bytes.decode("utf-8")
+    m = re.search(r'(?m)^VERSION\s*=\s*["\']([^"\']+)["\']', src_text)
+    if not m:
+        raise RuntimeError("Downloaded file is not a valid EmuNAS script.")
+    compile(src_text, "emunas_app.py", "exec")
+    downloaded_ver = m.group(1).strip()
+
+    updated_files = []
+    if target_py_paths is not None:
+        py_targets = [Path(p) for p in target_py_paths]
+    else:
+        share_dir = HOME / ".local" / "share" / "nas-roms"
+        py_targets = [share_dir / "emunas_app.py", share_dir / "nas_roms_app.py"]
+        cur_file = Path(__file__).resolve()
+        if cur_file not in py_targets and cur_file.parent.exists() and os.access(cur_file.parent, os.W_OK):
+            py_targets.append(cur_file)
+
+    seen_py = set()
+    for dst in py_targets:
+        key = os.path.abspath(str(dst))
+        if key in seen_py:
+            continue
+        seen_py.add(key)
+        _atomic_write_bytes(dst, raw_bytes, 0o755)
+        updated_files.append(str(dst))
+
+    appimage_url = info.get("appimage_url") or ""
+    if appimage_url and (force_appimage or (sys.platform.startswith("linux") and platform.machine().lower() in ("x86_64", "amd64"))):
+        if log:
+            log("EmuNAS-x86_64.AppImage")
+        bin_bytes = _http_get_bytes(appimage_url, timeout=60.0)
+        if len(bin_bytes) < 1024 or bin_bytes[:4] != b"\x7fELF":
+            raise RuntimeError("Downloaded AppImage binary is invalid (missing ELF header).")
+
+        if target_appimage_paths is not None:
+            app_targets = [Path(p) for p in target_appimage_paths]
+        else:
+            cands = []
+            env_p = os.environ.get("EMUNAS_APPIMAGE_PATH", "").strip()
+            if env_p:
+                cands.append(Path(env_p))
+            if APPIMAGE_PATH_FILE.is_file():
+                fp = APPIMAGE_PATH_FILE.read_text(encoding="utf-8").strip()
+                if fp:
+                    cands.append(Path(fp))
+            app_targets = []
+            for c in cands:
+                if c not in app_targets and c.parent.is_dir() and os.access(c.parent, os.W_OK):
+                    app_targets.append(c)
+            if not app_targets and cands:
+                app_targets.append(HOME / ".local" / "share" / "nas-roms" / "EmuNAS-x86_64.AppImage")
+
+        for dst in app_targets:
+            _atomic_write_bytes(dst, bin_bytes, 0o755)
+            updated_files.append(str(dst))
+
+    if target_py_paths is None:
+        install_system_icons_and_desktop()
+
+    return {"version": downloaded_ver or info.get("latest", VERSION), "updated_files": updated_files}
+
+
+# =============================================================================
 # Qt Minimalist GUI + Guided Setup Wizard
 # =============================================================================
 if QtWidgets is not None:
@@ -1586,7 +2522,7 @@ if QtWidgets is not None:
             self.wrote_creds = False
 
             self.setWindowTitle(self.tr_fn("wiz_edit" if self.is_edit else "wiz_new"))
-            self.resize(620, 520)
+            self.resize(640, 580)
 
             root_lay = QtWidgets.QVBoxLayout(self)
             root_lay.setContentsMargins(24, 22, 24, 20)
@@ -1708,13 +2644,13 @@ if QtWidgets is not None:
             w = QtWidgets.QWidget()
             lay = QtWidgets.QVBoxLayout(w)
             lay.setContentsMargins(0, 8, 0, 0)
-            lay.setSpacing(14)
+            lay.setSpacing(12)
 
             card = QtWidgets.QFrame()
             card.setObjectName("Card")
             fl = QtWidgets.QVBoxLayout(card)
             fl.setContentsMargins(18, 18, 18, 18)
-            fl.setSpacing(12)
+            fl.setSpacing(10)
 
             lbl_sh = QtWidgets.QLabel(self.tr_fn("lbl_share"))
             lbl_sh.setStyleSheet("font-weight:600;")
@@ -1736,9 +2672,30 @@ if QtWidgets is not None:
             self.name_edit = QtWidgets.QLineEdit(self.share.get("name", "Emulation"))
             fl.addWidget(self.name_edit)
 
+            lbl_mode = QtWidgets.QLabel(self.tr_fn("lbl_mode"))
+            lbl_mode.setStyleSheet("font-weight:600; margin-top:4px;")
+            fl.addWidget(lbl_mode)
+
+            self.mode_group = QtWidgets.QButtonGroup(w)
+            self.r_mode_emudeck = QtWidgets.QRadioButton(self.tr_fn("mode_emudeck"))
+            self.r_mode_mount = QtWidgets.QRadioButton(self.tr_fn("mode_mount"))
+            self.mode_group.addButton(self.r_mode_emudeck)
+            self.mode_group.addButton(self.r_mode_mount)
+            if self.share.get("mode") == "mount":
+                self.r_mode_mount.setChecked(True)
+            else:
+                self.r_mode_emudeck.setChecked(True)
+            self.r_mode_mount.toggled.connect(self._toggle_mode_box)
+            fl.addWidget(self.r_mode_emudeck)
+            fl.addWidget(self.r_mode_mount)
+
+            self.roms_container = QtWidgets.QWidget()
+            rc_lay = QtWidgets.QVBoxLayout(self.roms_container)
+            rc_lay.setContentsMargins(0, 4, 0, 0)
+            rc_lay.setSpacing(6)
             lbl_roms = QtWidgets.QLabel(self.tr_fn("lbl_emudeck"))
-            lbl_roms.setStyleSheet("font-weight:600; margin-top:4px;")
-            fl.addWidget(lbl_roms)
+            lbl_roms.setStyleSheet("font-weight:600;")
+            rc_lay.addWidget(lbl_roms)
 
             r_roms = QtWidgets.QHBoxLayout()
             self.roms_edit = QtWidgets.QLineEdit(self.draft_roms_path)
@@ -1747,10 +2704,21 @@ if QtWidgets is not None:
             b_pick.clicked.connect(self.pick_roms_dir)
             r_roms.addWidget(self.roms_edit, 1)
             r_roms.addWidget(b_pick)
-            fl.addLayout(r_roms)
+            rc_lay.addLayout(r_roms)
+            fl.addWidget(self.roms_container)
+
+            self.chk_dolphin = QtWidgets.QCheckBox(self.tr_fn("chk_dolphin"))
+            self.chk_dolphin.setChecked(bool(self.share.get("dolphin_place", True)))
+            fl.addWidget(self.chk_dolphin)
+
+            self.chk_ro = QtWidgets.QCheckBox(self.tr_fn("chk_ro"))
+            self.chk_ro.setChecked(bool(self.share.get("read_only", False)))
+            self.chk_ro.setToolTip(self.tr_fn("chk_ro_tip"))
+            fl.addWidget(self.chk_ro)
 
             lay.addWidget(card)
             lay.addStretch()
+            self._toggle_mode_box()
             return w
 
         def _build_step3_systems(self):
@@ -1786,12 +2754,64 @@ if QtWidgets is not None:
 
             self.sys_list = QtWidgets.QListWidget()
             lay.addWidget(self.sys_list, 1)
+
+            extra_box = QtWidgets.QFrame()
+            extra_box.setObjectName("SubCard")
+            el = QtWidgets.QVBoxLayout(extra_box)
+            el.setContentsMargins(12, 10, 12, 10)
+            el.setSpacing(6)
+
+            lbl_extra = QtWidgets.QLabel(self.tr_fn("lbl_extra_sync"))
+            lbl_extra.setStyleSheet("font-weight:600;")
+            el.addWidget(lbl_extra)
+
+            self.chk_saves = QtWidgets.QCheckBox(self.tr_fn("chk_sync_saves"))
+            self.chk_saves.setChecked(bool(self.share.get("sync_saves", False)))
+            self.chk_saves.toggled.connect(self._on_sync_saves_toggled)
+            self.chk_bios = QtWidgets.QCheckBox(self.tr_fn("chk_sync_bios"))
+            self.chk_bios.setChecked(bool(self.share.get("sync_bios", False)))
+            self.chk_media = QtWidgets.QCheckBox(self.tr_fn("chk_sync_media"))
+            self.chk_media.setChecked(bool(self.share.get("sync_media", False)))
+
+            self.lbl_saves_ro_note = QtWidgets.QLabel(self.tr_fn("saves_ro_note"))
+            self.lbl_saves_ro_note.setWordWrap(True)
+            self.lbl_saves_ro_note.setStyleSheet("color:#fcd34d; font-size:11px;")
+            self.lbl_saves_ro_note.hide()
+
+            el.addWidget(self.chk_saves)
+            el.addWidget(self.chk_bios)
+            el.addWidget(self.chk_media)
+            el.addWidget(self.lbl_saves_ro_note)
+            lay.addWidget(extra_box)
             return w
 
         def _toggle_proto_box(self):
             is_nfs = self.r_nfs.isChecked()
             self.nfs_info_box.setVisible(is_nfs)
             self.smb_box.setVisible(not is_nfs)
+
+        def _toggle_mode_box(self):
+            is_mount = self.r_mode_mount.isChecked()
+            self.roms_container.setVisible(not is_mount)
+            if self.stack.currentIndex() == 1:
+                self.b_next.setText(self.tr_fn("step_2_next_mount" if is_mount else "step_2_next"))
+
+        def _on_sync_saves_toggled(self, checked: bool):
+            if checked and self.chk_ro.isChecked():
+                self.chk_ro.setChecked(False)
+                self.lbl_saves_ro_note.setVisible(True)
+            elif not checked:
+                self.lbl_saves_ro_note.setVisible(False)
+
+        def _assign_share_id(self):
+            if not self.is_edit:
+                base = sanitize_id(self.share["name"])
+                ids = {x["id"] for x in self.main.cfg["shares"]}
+                self.share["id"] = base
+                n = 2
+                while self.share["id"] in ids:
+                    self.share["id"] = f"{base}_{n}"
+                    n += 1
 
         def current_proto(self) -> str:
             return "nfs" if self.r_nfs.isChecked() else "smb"
@@ -1801,7 +2821,12 @@ if QtWidgets is not None:
             self.b_back.setVisible(idx > 0)
             step_keys = [
                 ("step_1_kicker", "step_1_title", "step_1_sub", "next"),
-                ("step_2_kicker", "step_2_title", "step_2_sub", "step_2_next"),
+                (
+                    "step_2_kicker",
+                    "step_2_title",
+                    "step_2_sub",
+                    "step_2_next_mount" if self.r_mode_mount.isChecked() else "step_2_next",
+                ),
                 ("step_3_kicker", "step_3_title", "step_3_sub", "step_3_next"),
             ]
             k, t, s, n = step_keys[idx]
@@ -1836,6 +2861,9 @@ if QtWidgets is not None:
                     return
                 self.share["remote"] = rem
                 self.share["name"] = self.name_edit.text().strip() or Path(rem).name or "Emulation"
+                self.share["mode"] = "mount" if self.r_mode_mount.isChecked() else "systems"
+                self.share["read_only"] = self.chk_ro.isChecked()
+                self.share["dolphin_place"] = self.chk_dolphin.isChecked()
                 self.draft_roms_path = self.roms_edit.text().strip() or detect_roms_path()
                 if not self.main.ensure_root(self):
                     return
@@ -1858,21 +2886,22 @@ if QtWidgets is not None:
                     for i in range(self.sys_list.count())
                     if self.sys_list.item(i).checkState() == Qt.CheckState.Checked
                 ]
-                if not systems:
+                sync_saves = self.chk_saves.isChecked()
+                sync_bios = self.chk_bios.isChecked()
+                sync_media = self.chk_media.isChecked()
+                if not systems and not (sync_saves or sync_bios or sync_media):
                     QtWidgets.QMessageBox.warning(self, APP_TITLE, self.tr_fn("err_no_sys"))
                     return
                 sub = self.subdir_combo.currentText().strip()
                 self.share["subdir"] = "" if sub in ("", ".") else sub.strip("/")
                 self.share["mode"] = "systems"
                 self.share["systems"] = systems
-                if not self.is_edit:
-                    base = sanitize_id(self.share["name"])
-                    ids = {x["id"] for x in self.main.cfg["shares"]}
-                    self.share["id"] = base
-                    n = 2
-                    while self.share["id"] in ids:
-                        self.share["id"] = f"{base}_{n}"
-                        n += 1
+                self.share["sync_saves"] = sync_saves
+                self.share["sync_bios"] = sync_bios
+                self.share["sync_media"] = sync_media
+                if sync_saves:
+                    self.share["read_only"] = False
+                self._assign_share_id()
                 self.accept()
 
         def scan_nas(self):
@@ -1934,6 +2963,15 @@ if QtWidgets is not None:
             if res.get("remote"):
                 self.share["remote"] = res["remote"]
                 self.remote_combo.setCurrentText(res["remote"])
+            if self.share.get("mode") == "mount":
+                self.share["subdir"] = ""
+                self.share["systems"] = []
+                self.share["sync_saves"] = False
+                self.share["sync_bios"] = False
+                self.share["sync_media"] = False
+                self._assign_share_id()
+                self.accept()
+                return
             keys = list(self.tree.keys())
             guess = "."
             if not any(n.lower() in KNOWN_SYSTEMS for n in self.tree.get(".", [])):
@@ -1962,7 +3000,7 @@ if QtWidgets is not None:
                 it = QtWidgets.QListWidgetItem(text)
                 it.setData(Qt.ItemDataRole.UserRole, n)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                checked = (n in prev) if prev else (in_emu or n.lower() in KNOWN_SYSTEMS)
+                checked = (n in prev) if prev else ((n.lower() not in NON_CONSOLE_DIRS) and (in_emu or n.lower() in KNOWN_SYSTEMS))
                 it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
                 self.sys_list.addItem(it)
             self.filter_systems(self.filter_edit.text())
@@ -1979,21 +3017,295 @@ if QtWidgets is not None:
                 if not it.isHidden():
                     it.setCheckState(Qt.CheckState.Checked if val else Qt.CheckState.Unchecked)
 
+    class SavesDialog(QtWidgets.QDialog):
+        """Dialog to sync saves immediately, create manual backups, and restore snapshots."""
+
+        def __init__(self, main, share: dict):
+            super().__init__(main)
+            self.main = main
+            self.share = share
+            self.tr_fn = main.t
+            self.setWindowIcon(main.app_icon)
+            self.setWindowTitle(f"{self.tr_fn('saves_title')} — {share['name']}")
+            self.resize(650, 500)
+
+            lay = QtWidgets.QVBoxLayout(self)
+            lay.setContentsMargins(24, 22, 24, 20)
+            lay.setSpacing(12)
+
+            lbl_sub = QtWidgets.QLabel(self.tr_fn("saves_sub"))
+            lbl_sub.setObjectName("Muted")
+            lbl_sub.setWordWrap(True)
+            lay.addWidget(lbl_sub)
+
+            paths_card = QtWidgets.QFrame()
+            paths_card.setObjectName("SubCard")
+            pl = QtWidgets.QVBoxLayout(paths_card)
+            pl.setContentsMargins(12, 10, 12, 10)
+            local_saves = detect_saves_path(main.cfg)
+            nas_saves = _saves_nas_dir(share)
+            lbl_paths = QtWidgets.QLabel(
+                self.tr_fn("saves_paths").format(local=local_saves, nas=nas_saves, backups=SAVES_BACKUP_DIR)
+            )
+            lbl_paths.setWordWrap(True)
+            lbl_paths.setStyleSheet("font-size:12px; color:#cbd5e1;")
+            pl.addWidget(lbl_paths)
+            lay.addWidget(paths_card)
+
+            act_row = QtWidgets.QHBoxLayout()
+            b_sync = QtWidgets.QPushButton(self.tr_fn("saves_sync_now"))
+            b_sync.setObjectName("PrimaryBtn")
+            b_sync.clicked.connect(self.on_sync_now)
+
+            b_bak = QtWidgets.QPushButton(self.tr_fn("saves_backup_now"))
+            b_bak.clicked.connect(self.on_backup_now)
+
+            b_open = QtWidgets.QPushButton(self.tr_fn("saves_open_backups"))
+            b_open.setObjectName("SubtleBtn")
+            b_open.clicked.connect(lambda: (SAVES_BACKUP_DIR.mkdir(parents=True, exist_ok=True), open_in_file_manager(SAVES_BACKUP_DIR)))
+
+            act_row.addWidget(b_sync)
+            act_row.addWidget(b_bak)
+            act_row.addWidget(b_open)
+            act_row.addStretch()
+            lay.addLayout(act_row)
+
+            lbl_list = QtWidgets.QLabel(self.tr_fn("saves_list_lbl"))
+            lbl_list.setStyleSheet("font-weight:600; margin-top:4px;")
+            lay.addWidget(lbl_list)
+
+            self.bak_list = QtWidgets.QListWidget()
+            lay.addWidget(self.bak_list, 1)
+
+            bot = QtWidgets.QHBoxLayout()
+            b_restore = QtWidgets.QPushButton(self.tr_fn("saves_restore"))
+            b_restore.setObjectName("DangerSubtleBtn")
+            b_restore.clicked.connect(self.on_restore)
+            b_close = QtWidgets.QPushButton("OK")
+            b_close.clicked.connect(self.accept)
+            bot.addWidget(b_restore)
+            bot.addStretch()
+            bot.addWidget(b_close)
+            lay.addLayout(bot)
+
+            self.refresh_backups()
+
+        def refresh_backups(self):
+            self.bak_list.clear()
+            items = list_saves_backups(self.main.cfg, require_mounted=True)
+            if not items:
+                it = QtWidgets.QListWidgetItem(self.tr_fn("saves_none"))
+                it.setFlags(Qt.ItemFlag.NoItemFlags)
+                self.bak_list.addItem(it)
+                return
+            for b in items:
+                dt_str = datetime.datetime.fromtimestamp(b["mtime"]).strftime("%Y-%m-%d %H:%M:%S")
+                kb = max(1, b["size"] // 1024)
+                txt = f"{dt_str}   ·   {b['name']}   ({kb} KB · {b['location']})"
+                it = QtWidgets.QListWidgetItem(txt)
+                it.setData(Qt.ItemDataRole.UserRole, b)
+                self.bak_list.addItem(it)
+
+        def on_sync_now(self):
+            def _done(res):
+                self.refresh_backups()
+                if res["uploaded"] == 0 and res["downloaded"] == 0:
+                    QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_sync_uptodate"))
+                else:
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        APP_TITLE,
+                        self.tr_fn("saves_sync_res").format(
+                            up=res["uploaded"],
+                            down=res["downloaded"],
+                            bak=res["backup"] or "—",
+                        ),
+                    )
+
+            self.main.run_task(
+                self.tr_fn("saves_sync_busy"),
+                sync_saves_for_share,
+                (self.main.cfg, self.share, False),
+                _done,
+                parent=self,
+            )
+
+        def on_backup_now(self):
+            def _do_backup(log):
+                local_saves = detect_saves_path(self.main.cfg)
+                nas_root = None
+                if trigger_and_verify_mount(self.share, timeout_sec=8):
+                    nas_root = _saves_nas_backups_dir(self.share)
+                return create_saves_backup(local_saves, nas_root, reason="manual")
+
+            def _done(path):
+                self.refresh_backups()
+                if path is None:
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        APP_TITLE,
+                        self.tr_fn("saves_backup_empty").format(path=detect_saves_path(self.main.cfg)),
+                    )
+                else:
+                    QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_backup_ok").format(path=path))
+
+            self.main.run_task(self.tr_fn("saves_backup_busy"), _do_backup, (), _done, parent=self)
+
+        def on_restore(self):
+            cur = self.bak_list.currentItem()
+            data = cur.data(Qt.ItemDataRole.UserRole) if cur else None
+            if not data:
+                QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_pick_first"))
+                return
+            if (
+                QtWidgets.QMessageBox.question(
+                    self,
+                    APP_TITLE,
+                    self.tr_fn("saves_restore_confirm").format(name=data["name"]),
+                )
+                != QtWidgets.QMessageBox.StandardButton.Yes
+            ):
+                return
+
+            def _done(count):
+                self.refresh_backups()
+                QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("saves_restore_ok").format(count=count))
+
+            self.main.run_task(
+                self.tr_fn("saves_restore_busy"),
+                restore_saves_backup,
+                (self.main.cfg, data["path"]),
+                _done,
+                parent=self,
+            )
+
+    class SrmGuideDialog(QtWidgets.QDialog):
+        """Manual instructions for Steam ROM Manager plus optional parser export/import."""
+
+        def __init__(self, main):
+            super().__init__(main)
+            self.main = main
+            self.tr_fn = main.t
+            self.setWindowIcon(main.app_icon)
+            self.setWindowTitle(self.tr_fn("srm_title"))
+            self.resize(670, 530)
+
+            lay = QtWidgets.QVBoxLayout(self)
+            lay.setContentsMargins(24, 22, 24, 20)
+            lay.setSpacing(14)
+
+            browser = QtWidgets.QTextBrowser()
+            browser.setOpenExternalLinks(False)
+            browser.setHtml(self.tr_fn("srm_guide_html"))
+            lay.addWidget(browser, 1)
+
+            box = QtWidgets.QFrame()
+            box.setObjectName("SubCard")
+            bl = QtWidgets.QVBoxLayout(box)
+            bl.setContentsMargins(14, 12, 14, 12)
+            bl.setSpacing(10)
+
+            row_sh = QtWidgets.QHBoxLayout()
+            row_sh.addWidget(QtWidgets.QLabel(self.tr_fn("srm_share_lbl")))
+            self.share_combo = QtWidgets.QComboBox()
+            shares = sorted(main.cfg.get("shares", []), key=lambda x: 0 if x.get("mode", "systems") == "systems" else 1)
+            for s in shares:
+                self.share_combo.addItem(s["name"], s)
+            row_sh.addWidget(self.share_combo, 1)
+            bl.addLayout(row_sh)
+
+            row_btn = QtWidgets.QHBoxLayout()
+            b_exp = QtWidgets.QPushButton(self.tr_fn("srm_export"))
+            b_exp.clicked.connect(self.on_export)
+            b_imp = QtWidgets.QPushButton(self.tr_fn("srm_import"))
+            b_imp.clicked.connect(self.on_import)
+            b_close = QtWidgets.QPushButton("OK")
+            b_close.setObjectName("PrimaryBtn")
+            b_close.clicked.connect(self.accept)
+            row_btn.addWidget(b_exp)
+            row_btn.addWidget(b_imp)
+            row_btn.addStretch()
+            row_btn.addWidget(b_close)
+            bl.addLayout(row_btn)
+
+            lay.addWidget(box)
+
+        def _selected_share(self):
+            s = self.share_combo.currentData()
+            if not s:
+                QtWidgets.QMessageBox.warning(self, APP_TITLE, self.tr_fn("srm_no_share"))
+                return None
+            return s
+
+        def on_export(self):
+            s = self._selected_share()
+            if not s:
+                return
+            if not SRM_CONFIG_FILE.is_file():
+                QtWidgets.QMessageBox.warning(
+                    self, APP_TITLE, self.tr_fn("srm_not_found_local").format(path=SRM_CONFIG_FILE)
+                )
+                return
+
+            def _do_export(log):
+                if not trigger_and_verify_mount(s, timeout_sec=15):
+                    raise RuntimeError(f"NAS share «{s['name']}» is not mounted.")
+                return export_srm_config(log, s)
+
+            self.main.run_task(
+                self.tr_fn("srm_export"),
+                _do_export,
+                (),
+                lambda dst: QtWidgets.QMessageBox.information(
+                    self, APP_TITLE, self.tr_fn("srm_export_ok").format(path=dst)
+                ),
+                parent=self,
+            )
+
+        def on_import(self):
+            s = self._selected_share()
+            if not s:
+                return
+            if (
+                QtWidgets.QMessageBox.question(self, APP_TITLE, self.tr_fn("srm_import_confirm"))
+                != QtWidgets.QMessageBox.StandardButton.Yes
+            ):
+                return
+
+            def _do_import(log):
+                if not trigger_and_verify_mount(s, timeout_sec=15):
+                    raise RuntimeError(f"NAS share «{s['name']}» is not mounted.")
+                src = _srm_nas_dir(s) / "userConfigurations.json"
+                if not src.is_file():
+                    raise RuntimeError(self.tr_fn("srm_not_found_nas").format(path=src))
+                return import_srm_config(log, s)
+
+            self.main.run_task(
+                self.tr_fn("srm_import"),
+                _do_import,
+                (),
+                lambda _: QtWidgets.QMessageBox.information(self, APP_TITLE, self.tr_fn("srm_import_ok")),
+                parent=self,
+            )
+
     class MainWindow(QtWidgets.QMainWindow):
         """Minimalist home window showing only synced folders, live status, and guided actions."""
 
-        def __init__(self, app_icon: "QtGui.QIcon"):
+        def __init__(self, app_icon: "QtGui.QIcon", single=None):
             super().__init__()
             self.app_icon = app_icon
+            self.single = single
             self.setWindowIcon(app_icon)
             self.cfg = load_cfg()
             self.root = Root()
             self.tasks = []
             self.status = None
             self.first_run_checked = False
+            self.update_checked = False
+            self.pending_update = None
 
             self.setWindowTitle(APP_TITLE)
-            self.resize(690, 490)
+            self.resize(740, 500)
             self.build_ui()
             self.retranslate_ui()
             QtCore.QTimer.singleShot(200, self.refresh_status)
@@ -2019,6 +3331,12 @@ if QtWidgets is not None:
             title_col.addWidget(lbl_title)
             title_col.addWidget(self.lbl_sub)
             hdr.addLayout(title_col, 1)
+
+            self.b_update = QtWidgets.QPushButton()
+            self.b_update.setObjectName("SubtleBtn")
+            self.b_update.setFixedHeight(28)
+            self.b_update.clicked.connect(self.on_check_updates)
+            hdr.addWidget(self.b_update, 0, Qt.AlignmentFlag.AlignVCenter)
 
             self.b_lang = QtWidgets.QPushButton()
             self.b_lang.setObjectName("SubtleBtn")
@@ -2058,12 +3376,17 @@ if QtWidgets is not None:
             self.b_repair = QtWidgets.QPushButton()
             self.b_repair.clicked.connect(self.on_repair)
 
+            self.b_srm = QtWidgets.QPushButton()
+            self.b_srm.setObjectName("SubtleBtn")
+            self.b_srm.clicked.connect(self.on_srm_guide)
+
             self.b_uninstall = QtWidgets.QPushButton()
             self.b_uninstall.setObjectName("DangerSubtleBtn")
             self.b_uninstall.clicked.connect(self.on_uninstall)
 
             bot.addWidget(self.b_add)
             bot.addWidget(self.b_repair)
+            bot.addWidget(self.b_srm)
             bot.addStretch()
             bot.addWidget(self.b_uninstall)
             lay.addLayout(bot)
@@ -2079,9 +3402,22 @@ if QtWidgets is not None:
             self.b_add.setText(self.t("btn_add"))
             self.b_repair.setText(self.t("btn_repair"))
             self.b_repair.setToolTip(self.t("btn_repair_tip"))
+            self.b_srm.setText(self.t("btn_srm_guide"))
             self.b_uninstall.setText(self.t("btn_uninstall"))
+            self._update_version_btn()
             self._update_nas_pill_and_banner()
             self.render_shares()
+
+        def _update_version_btn(self):
+            if self.pending_update and self.pending_update.get("available"):
+                self.b_update.setText(self.t("btn_update_avail").format(ver=self.pending_update["latest"]))
+                self.b_update.setStyleSheet(
+                    "background-color:#2563eb; border:1px solid #3b82f6; color:#ffffff; "
+                    "border-radius:8px; padding:4px 10px; font-size:12px; font-weight:600;"
+                )
+            else:
+                self.b_update.setText(self.t("btn_update").format(ver=VERSION))
+                self.b_update.setStyleSheet("")
 
         def _update_nas_pill_and_banner(self):
             if self.status is None:
@@ -2172,6 +3508,20 @@ if QtWidgets is not None:
                 badge.setStyleSheet(badge_css)
                 top_row.addWidget(name_lbl)
                 top_row.addWidget(badge)
+                if sh_cfg.get("mode") == "mount":
+                    tag_d = QtWidgets.QLabel(self.t("badge_dolphin"))
+                    tag_d.setStyleSheet(
+                        "background-color:#172554; border:1px solid #1d4ed8; color:#93c5fd; "
+                        "border-radius:8px; padding:1px 7px; font-size:11px; font-weight:600;"
+                    )
+                    top_row.addWidget(tag_d)
+                if sh_cfg.get("read_only") and not sh_cfg.get("sync_saves"):
+                    tag_ro = QtWidgets.QLabel(self.t("badge_ro"))
+                    tag_ro.setStyleSheet(
+                        "background-color:#2c1d11; border:1px solid #b45309; color:#fcd34d; "
+                        "border-radius:8px; padding:1px 7px; font-size:11px; font-weight:600;"
+                    )
+                    top_row.addWidget(tag_ro)
                 top_row.addStretch()
                 info_col.addLayout(top_row)
 
@@ -2186,6 +3536,13 @@ if QtWidgets is not None:
                         self.t("more_suffix").format(n=len(sys_list) - 6) if len(sys_list) > 6 else ""
                     )
                     detail_line = self.t("consoles_line").format(count=len(sys_list), preview=sys_preview)
+                    extras = [
+                        lbl
+                        for flag, lbl in (("sync_saves", "Saves"), ("sync_bios", "BIOS"), ("sync_media", "Media"))
+                        if sh_cfg.get(flag)
+                    ]
+                    if extras:
+                        detail_line += "  ·  + " + ", ".join(extras)
                 elif mode == "folder":
                     detail_line = self.t("folder_line").format(target=sh_cfg.get("target", ""))
                 else:
@@ -2200,6 +3557,12 @@ if QtWidgets is not None:
 
                 btn_col = QtWidgets.QHBoxLayout()
                 btn_col.setSpacing(6)
+
+                if sh_cfg.get("sync_saves"):
+                    b_saves = QtWidgets.QPushButton(self.t("btn_saves"))
+                    b_saves.setObjectName("SubtleBtn")
+                    b_saves.clicked.connect(lambda _=False, s=sh_cfg: self.on_open_saves(s))
+                    btn_col.addWidget(b_saves)
 
                 b_open = QtWidgets.QPushButton(self.t("btn_open"))
                 b_open.setObjectName("SubtleBtn")
@@ -2239,6 +3602,10 @@ if QtWidgets is not None:
                 if not st["nfs"]:
                     QtCore.QTimer.singleShot(150, self.prompt_first_run_deps)
 
+            if not self.update_checked:
+                self.update_checked = True
+                QtCore.QTimer.singleShot(400, self.check_updates_silently)
+
         def prompt_first_run_deps(self):
             msg = QtWidgets.QMessageBox(self)
             msg.setWindowTitle(APP_TITLE)
@@ -2258,7 +3625,7 @@ if QtWidgets is not None:
                 )
 
         def set_busy(self, busy: bool):
-            for b in (self.b_add, self.b_repair, self.b_uninstall):
+            for b in (self.b_add, self.b_repair, self.b_srm, self.b_update, self.b_uninstall):
                 b.setEnabled(not busy)
 
         def run_task(self, title: str, fn, args: tuple, on_ok=None, parent=None):
@@ -2392,6 +3759,81 @@ if QtWidgets is not None:
                 lambda res: self._on_applied(res),
             )
 
+        def check_updates_silently(self):
+            t = Task(_check_updates_silent, (), mutating=False)
+            self.tasks.append(t)
+            t.ok.connect(self._on_silent_update_checked)
+            t.finished.connect(lambda: t in self.tasks and self.tasks.remove(t))
+            t.start()
+
+        def _on_silent_update_checked(self, info):
+            if isinstance(info, dict) and info.get("available"):
+                self.pending_update = info
+                self._update_version_btn()
+
+        def on_check_updates(self):
+            if self.pending_update and self.pending_update.get("available"):
+                self._prompt_and_install_update(self.pending_update)
+                return
+            self.run_task(self.t("upd_checking"), check_for_updates, (), self._on_manual_update_checked)
+
+        def _on_manual_update_checked(self, info: dict):
+            if info.get("available"):
+                self.pending_update = info
+                self._update_version_btn()
+                self._prompt_and_install_update(info)
+            else:
+                QtWidgets.QMessageBox.information(self, APP_TITLE, self.t("upd_uptodate").format(ver=VERSION))
+
+        def _prompt_and_install_update(self, info: dict):
+            msg = QtWidgets.QMessageBox(self)
+            msg.setWindowTitle(APP_TITLE)
+            msg.setWindowIcon(self.app_icon)
+            msg.setIcon(QtWidgets.QMessageBox.Icon.Information)
+            msg.setText(self.t("upd_avail_title").format(ver=info["latest"]))
+            body = self.t("upd_avail_body").format(cur=VERSION, new=info["latest"])
+            notes = (info.get("notes") or "").strip()
+            if notes:
+                body += "\n\n" + notes[:500]
+            msg.setInformativeText(body)
+            b_yes = msg.addButton(self.t("upd_install_btn"), QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            msg.addButton(self.t("cancel"), QtWidgets.QMessageBox.ButtonRole.RejectRole)
+            msg.exec()
+            if msg.clickedButton() == b_yes:
+                self.run_task(
+                    self.t("upd_busy").format(ver=info["latest"]),
+                    perform_update,
+                    (info,),
+                    self._on_update_installed,
+                )
+
+        def _on_update_installed(self, res: dict):
+            self.pending_update = None
+            ver = res.get("version", VERSION)
+            if (
+                QtWidgets.QMessageBox.question(self, APP_TITLE, self.t("upd_done").format(ver=ver))
+                == QtWidgets.QMessageBox.StandardButton.Yes
+            ):
+                self._restart_app()
+
+        def _restart_app(self):
+            for t in list(self.tasks):
+                if t.isRunning():
+                    t.wait(1000)
+            if self.single is not None:
+                self.single.cleanup()
+            launcher = HOME / ".local" / "share" / "nas-roms" / "lanzador.sh"
+            if launcher.is_file():
+                os.execv(str(launcher), [str(launcher)])
+            else:
+                os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+
+        def on_open_saves(self, sh_cfg: dict):
+            SavesDialog(self, sh_cfg).exec()
+
+        def on_srm_guide(self):
+            SrmGuideDialog(self).exec()
+
         def on_repair(self):
             if not self.ensure_root():
                 return
@@ -2458,6 +3900,42 @@ def run_cli(args) -> int:
             state = "MOUNTED" if info.get("mounted") else "UNMOUNTED"
             print(f"  - {s['name']} ({s['remote']}): {state}")
         return 0
+
+    if args.update:
+        try:
+            info = check_for_updates(print)
+            if not info.get("available"):
+                print(f"{APP_TITLE} is already up to date (v{VERSION}).")
+                return 0
+            print(f"Updating {APP_TITLE} from v{VERSION} to v{info['latest']}...")
+            res = perform_update(print, info)
+            print(f"Updated successfully to v{res['version']}.")
+            return 0
+        except Exception as e:  # noqa: BLE001
+            print(f"Update failed: {e}", file=sys.stderr)
+            return 1
+
+    if args.sync_saves:
+        shares = [s for s in cfg.get("shares", []) if s.get("sync_saves")]
+        if not shares:
+            return 0
+        host = cfg.get("nas_ip", "").strip()
+        if not valid_host(host) or not (port_open(host, 2049, 1.5) or port_open(host, 445, 1.5)):
+            write_log("Auto saves sync skipped: NAS unreachable.")
+            return 0
+        rc = 0
+        for s in shares:
+            try:
+                res = sync_saves_for_share(print, cfg, s)
+                msg = f"Saves sync ({s['name']}): +{res['uploaded']} up, +{res['downloaded']} down"
+                print(msg)
+                write_log(msg)
+            except Exception as e:  # noqa: BLE001
+                err = f"Saves sync error ({s['name']}): {e}"
+                print(err, file=sys.stderr)
+                write_log(err)
+                rc = 1
+        return rc
 
     root = Root()
     if not root.check_nopasswd():
@@ -2546,6 +4024,8 @@ class SingleInstance:
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_TITLE} — NAS ROMs Mounter for EmuDeck & SteamOS")
     parser.add_argument("--status", action="store_true", help="Show current mount status")
+    parser.add_argument("--update", action="store_true", help="Check and install EmuNAS updates from GitHub")
+    parser.add_argument("--sync-saves", action="store_true", help="Backup and sync EmuDeck saves with mounted NAS")
     parser.add_argument("--repair", action="store_true", help="Repair packages and remount")
     parser.add_argument("--apply", action="store_true", help="Apply saved configuration")
     parser.add_argument("--uninstall", action="store_true", help="Remove mounts and restore EmuDeck folders")
@@ -2556,7 +4036,7 @@ def main():
         print("Please run EmuNAS as your normal user (e.g. deck), not as root.")
         sys.exit(1)
 
-    if args.status or args.repair or args.apply or args.uninstall:
+    if args.status or args.update or args.sync_saves or args.repair or args.apply or args.uninstall:
         sys.exit(run_cli(args))
 
     if QtWidgets is None:
@@ -2577,7 +4057,7 @@ def main():
     app.setWindowIcon(icon)
     install_system_icons_and_desktop()
 
-    w = MainWindow(icon)
+    w = MainWindow(icon, single=single)
     single.watch_window(w)
     w.show()
     sys.exit(app.exec())

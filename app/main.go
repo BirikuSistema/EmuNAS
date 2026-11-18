@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +19,30 @@ var appPy []byte
 
 //go:embed emunas.svg
 var appSvg []byte
+
+var versionRe = regexp.MustCompile(`(?m)^VERSION\s*=\s*["'](\d+)\.(\d+)\.(\d+)["']`)
+
+func extractVersion(data []byte) [3]int {
+	m := versionRe.FindSubmatch(data)
+	if len(m) != 4 {
+		return [3]int{0, 0, 0}
+	}
+	var out [3]int
+	for i := 0; i < 3; i++ {
+		v, _ := strconv.Atoi(string(m[i+1]))
+		out[i] = v
+	}
+	return out
+}
+
+func versionLess(a, b [3]int) bool {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
 
 func isSpanish() bool {
 	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
@@ -189,6 +215,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	exePath := os.Getenv("APPIMAGE")
+	if exePath == "" {
+		if ep, epErr := os.Executable(); epErr == nil {
+			exePath = ep
+		}
+	}
+	if exePath != "" {
+		if resolved, rErr := filepath.EvalSymlinks(exePath); rErr == nil && resolved != "" {
+			exePath = resolved
+		}
+		confDir := filepath.Join(home, ".config", "nas-roms")
+		_ = os.MkdirAll(confDir, 0755)
+		_ = os.WriteFile(filepath.Join(confDir, "appimage_path"), []byte(exePath+"\n"), 0644)
+		_ = os.Setenv("EMUNAS_APPIMAGE_PATH", exePath)
+	}
+
 	targetDir := filepath.Join(home, ".local", "share", "nas-roms")
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
 		fmt.Fprintln(os.Stderr, "Cannot create app directory:", err)
@@ -200,14 +242,16 @@ func main() {
 	svgFile := filepath.Join(targetDir, "emunas.svg")
 
 	existingPy, err := os.ReadFile(pyFile)
-	if err == nil && !bytes.Equal(existingPy, appPy) {
-		_ = exec.Command("pkill", "-f", pyFile).Run()
-		_ = exec.Command("pkill", "-f", legacyPyFile).Run()
-		time.Sleep(250 * time.Millisecond)
+	shouldWritePy := err != nil || !versionLess(extractVersion(appPy), extractVersion(existingPy))
+	if shouldWritePy {
+		if err == nil && !bytes.Equal(existingPy, appPy) {
+			_ = exec.Command("pkill", "-f", pyFile).Run()
+			_ = exec.Command("pkill", "-f", legacyPyFile).Run()
+			time.Sleep(250 * time.Millisecond)
+		}
+		_ = os.WriteFile(pyFile, appPy, 0755)
+		_ = os.WriteFile(legacyPyFile, appPy, 0755)
 	}
-
-	_ = os.WriteFile(pyFile, appPy, 0755)
-	_ = os.WriteFile(legacyPyFile, appPy, 0755)
 	_ = os.WriteFile(svgFile, appSvg, 0644)
 
 	venvPy := filepath.Join(targetDir, "venv", "bin", "python")
