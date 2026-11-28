@@ -14,8 +14,11 @@ import (
 	"time"
 )
 
-//go:embed emunas_app.py
-var appPy []byte
+//go:embed emunas.pyz
+var appPyz []byte
+
+//go:embed emunas/__init__.py
+var appInitPy []byte
 
 //go:embed emunas.svg
 var appSvg []byte
@@ -186,8 +189,8 @@ func installDesktopShortcuts(home, targetDir, launcherPath string) {
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=EmuNAS
-GenericName=NAS ROMs Mounter for EmuDeck
-Comment=Mount NAS shares (NFS/SMB) and link ROMs in EmuDeck
+GenericName=EmuNAS Emulation & NAS Suite
+Comment=Autonomous emulation & NAS storage suite for SteamOS and Linux
 Exec=%s
 Icon=%s
 Terminal=false
@@ -237,20 +240,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	pyFile := filepath.Join(targetDir, "emunas_app.py")
-	legacyPyFile := filepath.Join(targetDir, "nas_roms_app.py")
+	pyzFile := filepath.Join(targetDir, "emunas.pyz")
+	verFile := filepath.Join(targetDir, "version.txt")
 	svgFile := filepath.Join(targetDir, "emunas.svg")
 
-	existingPy, err := os.ReadFile(pyFile)
-	shouldWritePy := err != nil || !versionLess(extractVersion(appPy), extractVersion(existingPy))
-	if shouldWritePy {
-		if err == nil && !bytes.Equal(existingPy, appPy) {
-			_ = exec.Command("pkill", "-f", pyFile).Run()
-			_ = exec.Command("pkill", "-f", legacyPyFile).Run()
+	existingVerBytes, vErr := os.ReadFile(verFile)
+	existingPyz, pErr := os.ReadFile(pyzFile)
+	shouldWrite := pErr != nil || vErr != nil || !versionLess(extractVersion(appInitPy), extractVersion(existingVerBytes))
+	if shouldWrite {
+		if pErr == nil && !bytes.Equal(existingPyz, appPyz) {
+			_ = exec.Command("pkill", "-f", pyzFile).Run()
+			_ = exec.Command("pkill", "-f", filepath.Join(targetDir, "emunas_app.py")).Run()
 			time.Sleep(250 * time.Millisecond)
 		}
-		_ = os.WriteFile(pyFile, appPy, 0755)
-		_ = os.WriteFile(legacyPyFile, appPy, 0755)
+		_ = os.WriteFile(pyzFile, appPyz, 0755)
+		_ = os.WriteFile(verFile, appInitPy, 0644)
 	}
 	_ = os.WriteFile(svgFile, appSvg, 0644)
 
@@ -282,14 +286,14 @@ func main() {
 	}
 
 	launcher := filepath.Join(targetDir, "lanzador.sh")
-	launcherContent := fmt.Sprintf("#!/usr/bin/env bash\ncd %q\nexec %q %q \"$@\"\n", targetDir, pythonExec, pyFile)
+	launcherContent := fmt.Sprintf("#!/usr/bin/env bash\ncd %q\nexec %q %q \"$@\"\n", targetDir, pythonExec, pyzFile)
 	_ = os.WriteFile(launcher, []byte(launcherContent), 0755)
 
 	installDesktopShortcuts(home, targetDir, launcher)
 
-	argv := append([]string{pythonExec, pyFile}, os.Args[1:]...)
+	argv := append([]string{pythonExec, pyzFile}, os.Args[1:]...)
 	if err := syscall.Exec(pythonExec, argv, os.Environ()); err != nil {
-		cmd := exec.Command(pythonExec, append([]string{pyFile}, os.Args[1:]...)...)
+		cmd := exec.Command(pythonExec, append([]string{pyzFile}, os.Args[1:]...)...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
