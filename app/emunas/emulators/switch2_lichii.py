@@ -21,7 +21,13 @@ class LichiiPlugin(EmulatorPlugin):
             config_relpath=".config/lichii/qt-config.ini",
             saves_subpath="nand/user/save",
             native_saves_relpaths=[".local/share/lichii/nand/user/save"],
-            native_saves_map=[(".local/share/lichii/nand/user/save", "nand/user/save")],
+            native_saves_map=[
+                (".local/share/lichii/nand/user/save", "nand/user/save"),
+                (
+                    ".local/share/lichii/nand/system/save/8000000000000010/su/avators",
+                    "nand/system/save/8000000000000010/su/avators",
+                ),
+            ],
             heavy_storage_name="nand",
             heavy_storage_native_relpath=".local/share/lichii/nand",
             storage_saves_relpath="user/save",
@@ -66,5 +72,9 @@ class LichiiPlugin(EmulatorPlugin):
             "Controls": {
                 "player_0_connected": "true",
                 "player_0_connected\\default": "false",
+            },
+            "System": {
+                "current_user": "0",
+                "current_user\\default": "false",
             },
         }

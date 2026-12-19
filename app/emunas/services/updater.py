@@ -12,7 +12,8 @@ from typing import Optional
 
 from .. import APP_TITLE, GITHUB_RAW_PY_URL, GITHUB_RAW_PYZ_URL, GITHUB_RELEASE_API, GITHUB_REPO, VERSION
 from ..config import APPIMAGE_PATH_FILE
-from ..system import HOME
+from ..system import HOME, write_log
+from .github_client import fetch_github_json
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -36,6 +37,8 @@ def check_for_updates(
     timeout: float = 6.0,
     release_api_url: str = GITHUB_RELEASE_API,
     raw_py_url: str = GITHUB_RAW_PY_URL,
+    ttl_sec: float = 0.0,
+    use_cache: bool = True,
 ) -> dict:
     rel_ver, rel_notes, appimage_url, pyz_url, rel_script_url = "", "", "", "", ""
     raw_ver = ""
@@ -43,27 +46,31 @@ def check_for_updates(
 
     if release_api_url:
         try:
-            raw_json = _http_get_bytes(
-                release_api_url,
-                timeout=timeout,
-                headers={"Accept": "application/vnd.github+json"},
-            )
-            data = json.loads(raw_json.decode("utf-8"))
-            tag = (data.get("tag_name") or "").strip()
+            if release_api_url == GITHUB_RELEASE_API and use_cache:
+                data = fetch_github_json(release_api_url, ttl_sec=ttl_sec, timeout=timeout, use_cache=True)
+            else:
+                raw_json = _http_get_bytes(
+                    release_api_url,
+                    timeout=timeout,
+                    headers={"Accept": "application/vnd.github+json"},
+                )
+                data = json.loads(raw_json.decode("utf-8"))
+            tag = (data.get("tag_name") or "").strip() if isinstance(data, dict) else ""
             rel_ver = tag.lstrip("vV")
-            rel_notes = (data.get("body") or "").strip()
-            for asset in data.get("assets", []):
+            rel_notes = (data.get("body") or "").strip() if isinstance(data, dict) else ""
+            for asset in (data.get("assets", []) if isinstance(data, dict) else []):
                 name = asset.get("name", "")
                 if name == "EmuNAS-x86_64.AppImage":
                     appimage_url = asset.get("browser_download_url", "")
                 elif name == "emunas.pyz":
                     pyz_url = asset.get("browser_download_url", "")
             if tag:
-                rel_script_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/app/emunas_app.py"
-        except (OSError, ValueError, urllib.error.URLError) as e:
+                rel_script_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/app/emunas/__init__.py"
+        except (OSError, ValueError, RuntimeError, urllib.error.URLError) as e:
             errs.append(str(e))
 
-    if raw_py_url:
+    # Only fall back to raw __init__.py if the GitHub Releases API failed or returned no version
+    if not rel_ver and raw_py_url:
         try:
             raw_txt = _http_get_bytes(raw_py_url, timeout=timeout).decode("utf-8", errors="replace")
             m = re.search(r'(?m)^VERSION\s*=\s*["\']([^"\']+)["\']', raw_txt)
@@ -75,7 +82,7 @@ def check_for_updates(
     if not rel_ver and not raw_ver:
         raise RuntimeError("; ".join(errs) or "Could not reach GitHub.")
 
-    if rel_ver and (not raw_ver or parse_version(rel_ver) >= parse_version(raw_ver)):
+    if rel_ver:
         latest_ver = rel_ver
         script_url = rel_script_url or raw_py_url
     else:
@@ -97,7 +104,8 @@ def check_for_updates(
 
 def _check_updates_silent(log=None) -> Optional[dict]:
     try:
-        return check_for_updates(log=log, timeout=4.0)
+        # 6-hour TTL + ETag validation (304 responses consume zero GitHub API quota)
+        return check_for_updates(log=log, timeout=4.0, ttl_sec=21600.0, use_cache=True)
     except Exception:  # noqa: BLE001
         return None
 
@@ -166,5 +174,10 @@ def perform_update(
         for dst in app_targets:
             _atomic_write_bytes(dst, bin_bytes, 0o755)
             updated_files.append(str(dst))
+
+    if updated_files:
+        write_log(f"Updated EmuNAS to v{downloaded_ver}: {', '.join(updated_files)}")
+    else:
+        raise RuntimeError("No update files could be downloaded or applied.")
 
     return {"version": downloaded_ver, "files": updated_files}

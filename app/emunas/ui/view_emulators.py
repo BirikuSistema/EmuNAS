@@ -399,10 +399,22 @@ class EmulatorSettingsDialog(QtWidgets.QDialog):
         QtWidgets.QMessageBox.information(self, self.plugin.name, f"Symlink OK → {target}")
 
     def _switch_storage(self, loc: str) -> None:
+        prev_loc = self.cfg.get("emulators", {}).get(self.plugin.id, {}).get("storage_location", "local")
+        if loc == prev_loc:
+            return
+
+        def _revert(_err: str) -> None:
+            self.cb_stor.blockSignals(True)
+            idx = self.cb_stor.findData(prev_loc)
+            if idx >= 0:
+                self.cb_stor.setCurrentIndex(idx)
+            self.cb_stor.blockSignals(False)
+
         self.run_async(
             self.plugin.name,
             lambda log: switch_heavy_storage(log, self.plugin, self.cfg, loc),
             on_done=lambda _: self.on_changed(),
+            on_error=_revert,
         )
 
     def _change_source(self) -> None:

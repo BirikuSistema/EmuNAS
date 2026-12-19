@@ -21,7 +21,13 @@ class EdenPlugin(EmulatorPlugin):
             config_relpath=".config/eden/qt-config.ini",
             saves_subpath="nand/user/save",
             native_saves_relpaths=[".local/share/eden/nand/user/save"],
-            native_saves_map=[(".local/share/eden/nand/user/save", "nand/user/save")],
+            native_saves_map=[
+                (".local/share/eden/nand/user/save", "nand/user/save"),
+                (
+                    ".local/share/eden/nand/system/save/8000000000000010/su/avators",
+                    "nand/system/save/8000000000000010/su/avators",
+                ),
+            ],
             heavy_storage_name="nand",
             heavy_storage_native_relpath=".local/share/eden/nand",
             storage_saves_relpath="user/save",
@@ -68,5 +74,9 @@ class EdenPlugin(EmulatorPlugin):
                 "player_0_connected": "true",
                 "player_0_connected\\default": "false",
                 "player_0_type": "0",
+            },
+            "System": {
+                "current_user": "0",
+                "current_user\\default": "false",
             },
         }

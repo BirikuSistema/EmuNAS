@@ -2,6 +2,8 @@
 import os
 import re
 import shutil
+import struct
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -192,38 +194,126 @@ def _migrate_switch_nand_metadata(plugin: EmulatorPlugin, cfg: dict, home: Path)
         os.symlink(str(active_nand), str(native_nand))
 
 
+def _build_or_update_switch_profiles_dat(uuid_hex: str, existing_path: Optional[Path] = None, username: str = "EmuNAS") -> bytes:
+    """Builds or updates slot 0 of a Yuzu/Eden/Lichii profiles.dat with the given 32-hex UUID."""
+    header = 0x10
+    stride = 0xC8
+    total_len = header + 8 * stride
+    raw_u = bytes.fromhex(uuid_hex.strip())[::-1]
+    if len(raw_u) != 16:
+        raise ValueError(f"Invalid Switch UUID hex: {uuid_hex}")
+
+    buf = bytearray(total_len)
+    has_existing = False
+    if existing_path is not None and existing_path.is_file():
+        try:
+            old = existing_path.read_bytes()
+            if len(old) >= header + stride:
+                buf[: min(len(old), total_len)] = old[:total_len]
+                has_existing = True
+        except OSError:
+            pass
+
+    slot_off = header
+    buf[slot_off : slot_off + 16] = raw_u
+    buf[slot_off + 16 : slot_off + 32] = raw_u
+    if not has_existing or not any(buf[slot_off + 0x28 : slot_off + 0x48]):
+        struct.pack_into("<Q", buf, slot_off + 0x20, int(time.time()))
+        name_bytes = username.encode("utf-8")[:31]
+        buf[slot_off + 0x28 : slot_off + 0x48] = name_bytes.ljust(32, b"\x00")
+    return bytes(buf)
+
+
+def _find_best_switch_uuid_dir(slot_zero: Path) -> Optional[Path]:
+    """Selects the directory with the most save files (tie-break by newest mtime)."""
+    best_dir: Optional[Path] = None
+    best_score: tuple[int, float] = (-1, -1.0)
+    try:
+        for e in os.scandir(slot_zero):
+            if not e.is_dir(follow_symlinks=False) or not re.fullmatch(r"[0-9A-Fa-f]{32}", e.name):
+                continue
+            p = Path(e.path)
+            files = _walk_saves_files(p)
+            newest = 0.0
+            for f in files.values():
+                try:
+                    mt = f.stat().st_mtime
+                    if mt > newest:
+                        newest = mt
+                except OSError:
+                    pass
+            score = (len(files), newest)
+            if score > best_score:
+                best_score = score
+                best_dir = p
+    except OSError:
+        return None
+    return best_dir
+
+
+def _cleanup_orphan_dir(orphan_dir: Path, target_dir: Path, nas_orphan_dir: Optional[Path], log=None, label: str = "") -> bool:
+    """Merges orphan_dir into target_dir, verifies copy, and removes orphan on both local & NAS."""
+    expected = _walk_saves_files(orphan_dir)
+    _merge_dir_contents(orphan_dir, target_dir)
+    ok = all((target_dir / rel).exists() for rel in expected)
+    if not ok:
+        return False
+    shutil.rmtree(orphan_dir, ignore_errors=True)
+    if nas_orphan_dir is not None and nas_orphan_dir.exists():
+        # Ensure any files present only on NAS orphan are also merged before deleting it
+        if nas_orphan_dir.is_dir():
+            nas_expected = _walk_saves_files(nas_orphan_dir)
+            _merge_dir_contents(nas_orphan_dir, target_dir)
+            if all((target_dir / rel).exists() for rel in nas_expected):
+                shutil.rmtree(nas_orphan_dir, ignore_errors=True)
+    if label:
+        write_log(label)
+        if log:
+            log(label)
+    return True
+
+
 def reconcile_switch_save_profiles(
     plugin: EmulatorPlugin,
     cfg: dict,
     home_override: Optional[Path] = None,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
     log=None,
 ) -> int:
     """
-    Merges any orphaned 32-hex profile save folders under nand/user/save/0000000000000000/
-    into the active profile UUID registered in profiles.dat, preventing Switch/Switch2
-    'save directories with no attached profile' errors across devices or path migrations.
+    Reconciles Switch/Switch2 (Eden/Lichii) profile UUIDs across machines:
+    - Generates a valid profiles.dat when saves exist without one (prevents Eden from inventing a new UUID).
+    - Merges orphaned 32-hex save folders into the active canonical UUID.
+    - Removes merged orphan folders on BOTH local disk AND NAS (prevents 5-min ping-pong re-downloads).
     """
     if plugin.id not in ("eden", "lichii") and plugin.heavy_storage_name != "nand":
         return 0
     home = home_override or HOME
+    saves_base = local_saves_override or detect_saves_path(cfg)
     active_nand = _active_switch_nand_dir(plugin, cfg, home)
     rel_prof = Path("system") / "save" / "8000000000000010" / "su" / "avators" / "profiles.dat"
 
-    candidates_files: list[Path] = []
+    unified_prof = saves_base / plugin.id / "nand" / rel_prof
+    candidates_files: list[Path] = [unified_prof]
     if active_nand is not None:
         candidates_files.append(active_nand / rel_prof)
     if plugin.heavy_storage_native_relpath:
         candidates_files.append(home / plugin.heavy_storage_native_relpath / rel_prof)
+    if nas_saves_root is not None:
+        candidates_files.append(nas_saves_root / plugin.id / "nand" / rel_prof)
 
+    profile_file_used: Optional[Path] = None
     slots: list[tuple[str, str, str]] = []
     for pf in candidates_files:
-        slots = _read_switch_profile_uuid_tuples(pf)
-        if slots:
-            break
-    if not slots:
-        return 0
+        if pf.is_file():
+            parsed = _read_switch_profile_uuid_tuples(pf)
+            if parsed:
+                slots = parsed
+                profile_file_used = pf
+                break
 
-    slot_zero = detect_saves_path(cfg) / plugin.id / "nand" / "user" / "save" / "0000000000000000"
+    slot_zero = saves_base / plugin.id / "nand" / "user" / "save" / "0000000000000000"
     if not slot_zero.is_dir():
         return 0
 
@@ -235,10 +325,38 @@ def reconcile_switch_save_profiles(
     if not existing_dirs:
         return 0
 
+    # If saves arrived before profiles.dat exists on this machine, generate profiles.dat matching best UUID
+    if not slots:
+        best = _find_best_switch_uuid_dir(slot_zero)
+        if best is None:
+            return 0
+        primary_uuid = best.name.upper()
+        dat_bytes = _build_or_update_switch_profiles_dat(primary_uuid)
+        unified_prof.parent.mkdir(parents=True, exist_ok=True)
+        unified_prof.write_bytes(dat_bytes)
+        if active_nand is not None:
+            try:
+                p_dst = active_nand / rel_prof
+                p_dst.parent.mkdir(parents=True, exist_ok=True)
+                if not p_dst.exists() or os.path.realpath(str(p_dst)) != os.path.realpath(str(unified_prof)):
+                    p_dst.write_bytes(dat_bytes)
+            except OSError:
+                pass
+        if nas_saves_root is not None:
+            try:
+                nas_prof = nas_saves_root / plugin.id / "nand" / rel_prof
+                nas_prof.parent.mkdir(parents=True, exist_ok=True)
+                nas_prof.write_bytes(dat_bytes)
+            except OSError:
+                pass
+        slots = _read_switch_profile_uuid_tuples(unified_prof)
+        profile_file_used = unified_prof
+        write_log(f"Generated profiles.dat for {plugin.id} using UUID {primary_uuid}")
+
     existing_upper = {p.name.upper(): p for p in existing_dirs}
     all_valid_upper = {c for tup in slots for c in tup}
 
-    # Determine primary target UUID from active profiles.dat
+    # Determine canonical target UUID from active profiles.dat
     primary_uuid = slots[0][0]
     for tup in slots:
         for cand in tup:
@@ -249,32 +367,229 @@ def reconcile_switch_save_profiles(
             continue
         break
 
+    # Ensure unified profiles.dat exists and mirrors active profile file
+    if profile_file_used is not None and not unified_prof.is_file():
+        try:
+            unified_prof.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_copy_file(profile_file_used, unified_prof)
+        except OSError:
+            pass
+
+    nas_slot_zero = (
+        nas_saves_root / plugin.id / "nand" / "user" / "save" / "0000000000000000"
+        if nas_saves_root is not None
+        else None
+    )
+
     orphaned = [p for up_name, p in existing_upper.items() if up_name not in all_valid_upper]
-    if not orphaned:
+    # Also check for orphaned UUID dirs present on NAS only
+    nas_only_orphans: list[Path] = []
+    if nas_slot_zero is not None and nas_slot_zero.is_dir():
+        try:
+            for e in os.scandir(nas_slot_zero):
+                if (
+                    e.is_dir(follow_symlinks=False)
+                    and re.fullmatch(r"[0-9A-Fa-f]{32}", e.name)
+                    and e.name.upper() not in all_valid_upper
+                    and e.name.upper() not in existing_upper
+                ):
+                    nas_only_orphans.append(Path(e.path))
+        except OSError:
+            pass
+
+    if not orphaned and not nas_only_orphans:
         return 0
 
     target_dir = slot_zero / primary_uuid
     target_dir.mkdir(parents=True, exist_ok=True)
     merged_count = 0
     for orphan_dir in orphaned:
-        expected = _walk_saves_files(orphan_dir)
-        _merge_dir_contents(orphan_dir, target_dir)
-        ok = all((target_dir / rel).exists() for rel in expected)
-        if ok:
-            shutil.rmtree(orphan_dir, ignore_errors=True)
+        nas_orph = (nas_slot_zero / orphan_dir.name) if nas_slot_zero is not None else None
+        msg = f"Reconciled Switch profile {orphan_dir.name} -> {primary_uuid} ({plugin.id})"
+        if _cleanup_orphan_dir(orphan_dir, target_dir, nas_orph, log=log, label=msg):
             merged_count += 1
-            msg = f"Reconciled Switch profile {orphan_dir.name} -> {primary_uuid} ({plugin.id})"
-            write_log(msg)
-            if log:
-                log(msg)
+
+    for nas_orph in nas_only_orphans:
+        msg = f"Reconciled NAS Switch profile {nas_orph.name} -> {primary_uuid} ({plugin.id})"
+        if _cleanup_orphan_dir(nas_orph, target_dir, nas_orph, log=log, label=msg):
+            merged_count += 1
+
     return merged_count
 
 
-def reconcile_all_switch_profiles(cfg: dict, home_override: Optional[Path] = None, log=None) -> int:
+def reconcile_rpcs3_profiles(
+    cfg: dict,
+    home_override: Optional[Path] = None,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
+    log=None,
+) -> int:
+    """Merges any secondary RPCS3 dev_hdd0/home/0000000X/savedata folders into unified savedata and symlinks them."""
+    home = home_override or HOME
+    saves_base = local_saves_override or detect_saves_path(cfg)
+    unified_savedata = saves_base / "rpcs3" / "savedata"
+    merged = 0
+    home_roots = [home / ".config" / "rpcs3" / "dev_hdd0" / "home", storage_dir(cfg) / "rpcs3" / "dev_hdd0" / "home"]
+    seen_real: set[str] = set()
+    for hr in home_roots:
+        if not hr.is_dir():
+            continue
+        hr_real = os.path.realpath(str(hr))
+        if hr_real in seen_real:
+            continue
+        seen_real.add(hr_real)
+        try:
+            for e in os.scandir(hr):
+                if not e.is_dir(follow_symlinks=False) or not re.fullmatch(r"\d{8}", e.name) or e.name == "00000001":
+                    continue
+                sd = Path(e.path) / "savedata"
+                if sd.is_symlink():
+                    continue
+                if sd.is_dir():
+                    unified_savedata.mkdir(parents=True, exist_ok=True)
+                    _transactional_symlink_dir(sd, unified_savedata)
+                    merged += 1
+                    write_log(f"Reconciled RPCS3 user {e.name} savedata -> unified savedata")
+                    if log:
+                        log(f"Reconciled RPCS3 user {e.name}")
+        except OSError:
+            pass
+    return merged
+
+
+def reconcile_shadps4_profiles(
+    cfg: dict,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
+    log=None,
+) -> int:
+    """Merges orphaned numeric/hex user subdirs under saves/shadps4/savedata/ if multiple single-user IDs exist."""
+    saves_base = local_saves_override or detect_saves_path(cfg)
+    sd_root = saves_base / "shadps4" / "savedata"
+    if not sd_root.is_dir():
+        return 0
+    try:
+        user_dirs = [
+            Path(e.path)
+            for e in os.scandir(sd_root)
+            if e.is_dir(follow_symlinks=False) and re.fullmatch(r"[0-9A-Fa-f]{1,8}", e.name)
+        ]
+    except OSError:
+        return 0
+    if len(user_dirs) <= 1:
+        return 0
+    # Prefer user dir "1" if present, otherwise pick the one with most files
+    target = next((d for d in user_dirs if d.name == "1"), None)
+    if target is None:
+        user_dirs.sort(key=lambda d: len(_walk_saves_files(d)), reverse=True)
+        target = user_dirs[0]
+    merged = 0
+    nas_root = (nas_saves_root / "shadps4" / "savedata") if nas_saves_root is not None else None
+    for d in user_dirs:
+        if d == target:
+            continue
+        nas_orph = (nas_root / d.name) if nas_root is not None else None
+        msg = f"Reconciled shadPS4 user {d.name} -> {target.name}"
+        if _cleanup_orphan_dir(d, target, nas_orph, log=log, label=msg):
+            merged += 1
+    return merged
+
+
+def reconcile_xenia_profiles(
+    cfg: dict,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
+    log=None,
+) -> int:
+    """Ensures Xenia saves across different 16-hex XUID folders are merged into the canonical profile XUID."""
+    saves_base = local_saves_override or detect_saves_path(cfg)
+    content_root = saves_base / "xenia" / "content"
+    if not content_root.is_dir():
+        return 0
+    try:
+        xuid_dirs = [
+            Path(e.path)
+            for e in os.scandir(content_root)
+            if e.is_dir(follow_symlinks=False)
+            and re.fullmatch(r"[0-9A-Fa-f]{16}", e.name)
+            and e.name.upper() not in ("0000000000000000",)
+        ]
+    except OSError:
+        return 0
+    if len(xuid_dirs) <= 1:
+        return 0
+    # Canonical XUID: prefer the one containing the FFFE07D1 dashboard/profile data, else most files
+    target = next((d for d in xuid_dirs if (d / "FFFE07D1").is_dir()), None)
+    if target is None:
+        xuid_dirs.sort(key=lambda d: len(_walk_saves_files(d)), reverse=True)
+        target = xuid_dirs[0]
+    merged = 0
+    nas_root = (nas_saves_root / "xenia" / "content") if nas_saves_root is not None else None
+    for d in xuid_dirs:
+        if d == target:
+            continue
+        nas_orph = (nas_root / d.name) if nas_root is not None else None
+        msg = f"Reconciled Xenia XUID {d.name} -> {target.name}"
+        if _cleanup_orphan_dir(d, target, nas_orph, log=log, label=msg):
+            merged += 1
+    return merged
+
+
+def reconcile_all_switch_profiles(
+    cfg: dict,
+    home_override: Optional[Path] = None,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
+    log=None,
+) -> int:
     total = 0
     for plugin in get_all_emulators(cfg):
         if plugin.id in ("eden", "lichii"):
-            total += reconcile_switch_save_profiles(plugin, cfg, home_override=home_override, log=log)
+            total += reconcile_switch_save_profiles(
+                plugin,
+                cfg,
+                home_override=home_override,
+                nas_saves_root=nas_saves_root,
+                local_saves_override=local_saves_override,
+                log=log,
+            )
+    return total
+
+
+def reconcile_all_emulator_profiles(
+    cfg: dict,
+    home_override: Optional[Path] = None,
+    nas_saves_root: Optional[Path] = None,
+    local_saves_override: Optional[Path] = None,
+    log=None,
+) -> int:
+    """Reconciles profile/user IDs across Switch (Eden/Lichii), RPCS3, shadPS4, and Xenia."""
+    total = reconcile_all_switch_profiles(
+        cfg,
+        home_override=home_override,
+        nas_saves_root=nas_saves_root,
+        local_saves_override=local_saves_override,
+        log=log,
+    )
+    total += reconcile_rpcs3_profiles(
+        cfg,
+        home_override=home_override,
+        nas_saves_root=nas_saves_root,
+        local_saves_override=local_saves_override,
+        log=log,
+    )
+    total += reconcile_shadps4_profiles(
+        cfg,
+        nas_saves_root=nas_saves_root,
+        local_saves_override=local_saves_override,
+        log=log,
+    )
+    total += reconcile_xenia_profiles(
+        cfg,
+        nas_saves_root=nas_saves_root,
+        local_saves_override=local_saves_override,
+        log=log,
+    )
     return total
 
 

@@ -129,6 +129,7 @@ class AppConfig:
     steam: dict[str, Any] = field(default_factory=lambda: {
         "api_key": "",
         "excluded_games": [],
+        "managed_appids": [],
         "use_collections": True,
         "include_emulators": True,
         "console_collections": {},

@@ -14,8 +14,10 @@ from ..config import (
 )
 from ..emulators import get_all_emulators
 from ..i18n import tr
-from ..services.mounts import update_saves_sync_timer
+from ..services.mounts import is_net_mounted, update_saves_sync_timer
+from ..config import share_mountpoint
 from ..services.saves import (
+    _saves_nas_backups_dir,
     create_saves_backup,
     delete_saves_backup,
     list_saves_backups,
@@ -87,6 +89,7 @@ class SavesView(QtWidgets.QWidget):
 
         self.cb_emu = QtWidgets.QComboBox()
         self.cb_emu.setMinimumWidth(160)
+        self.cb_emu.currentIndexChanged.connect(lambda _i: self._render_table())
         self.btn_up = QtWidgets.QPushButton()
         self.btn_down = QtWidgets.QPushButton()
         self.btn_refresh = QtWidgets.QPushButton()
@@ -246,7 +249,11 @@ class SavesView(QtWidgets.QWidget):
     def _render_table(self) -> None:
         cfg = self.get_cfg()
         lang = cfg.get("lang", "es")
-        items = self._items
+        emu_flt = (self.cb_emu.currentData() or "").strip().lower()
+        items = [
+            it for it in self._items
+            if not emu_flt or f"_{emu_flt}_" in it["name"].lower()
+        ]
         self.table.setRowCount(len(items))
         for row, item in enumerate(items):
             self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(item["date"]))
@@ -293,16 +300,28 @@ class SavesView(QtWidgets.QWidget):
         def _job(log):
             for s in shares:
                 sync_saves_for_share(log, cfg, s, direction=direction, emulator_filter=emu_filter)
+            save_cfg(cfg)
 
         self.run_async(tr(cfg.get("lang", "es"), "working"), _job, on_done=lambda _: self.refresh_table_async())
 
     def _manual_backup(self) -> None:
         cfg = self.get_cfg()
         emu_filter = self.cb_emu.currentData() or None
+        nas_bdir = None
+        for s in cfg.get("shares", [])[:1]:
+            if s.get("sync_saves") and is_net_mounted(share_mountpoint(s)):
+                nas_bdir = _saves_nas_backups_dir(s)
+                break
 
         def _job(_log):
             local_saves = detect_saves_path(cfg)
-            create_saves_backup(local_saves, reason="manual", emulator_filter=emu_filter, cfg=cfg)
+            create_saves_backup(
+                local_saves,
+                nas_backups_root=nas_bdir,
+                reason="manual",
+                emulator_filter=emu_filter,
+                cfg=cfg,
+            )
 
         self.run_async(tr(cfg.get("lang", "es"), "working"), _job, on_done=lambda _: self.refresh_table_async())
 

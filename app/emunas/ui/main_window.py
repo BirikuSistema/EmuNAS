@@ -70,6 +70,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._workers: list[AsyncWorker] = []
         self._update_info: Optional[dict] = None
         self._active_nav_idx = 0
+        self._last_nas_state: Optional[bool] = None
 
         if icon is not None:
             self.setWindowIcon(icon)
@@ -100,7 +101,9 @@ class MainWindow(QtWidgets.QMainWindow):
         logo_lbl.setFixedSize(28, 28)
         brand = QtWidgets.QLabel(APP_TITLE)
         brand.setObjectName("brandTitle")
-        ver_lbl = QtWidgets.QLabel(f"v{VERSION[:3]}")
+        ver_parts = VERSION.split(".")
+        ver_display = f"{ver_parts[0]}.{ver_parts[1]}" if len(ver_parts) >= 3 and ver_parts[2] == "0" else VERSION
+        ver_lbl = QtWidgets.QLabel(f"v{ver_display}")
         ver_lbl.setObjectName("brandVersion")
         brand_row.addWidget(logo_lbl)
         brand_row.addWidget(brand)
@@ -257,7 +260,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         return self.root
 
-    def run_async(self, title: str, fn: Callable, on_done: Optional[Callable] = None) -> None:
+    def run_async(
+        self,
+        title: str,
+        fn: Callable,
+        on_done: Optional[Callable] = None,
+        on_error: Optional[Callable[[str], None]] = None,
+    ) -> None:
         modal = ModernProgressModal(title, tr(self.lang, "working"), self)
         worker = AsyncWorker(fn, self)
         self._workers.append(worker)
@@ -276,6 +285,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if worker in self._workers:
                 self._workers.remove(worker)
             QtWidgets.QMessageBox.critical(self, APP_TITLE, err)
+            if on_error:
+                on_error(err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_fail)
@@ -283,6 +294,7 @@ class MainWindow(QtWidgets.QMainWindow):
         modal.exec()
 
     def _update_sidebar_nas_card(self, nas_state: Optional[bool]) -> None:
+        self._last_nas_state = nas_state
         shares = self.cfg.get("shares", [])
         if shares:
             proto = PROTO_LABEL.get(shares[0].get("protocol", "nfs"), "NFS")
@@ -369,7 +381,7 @@ class MainWindow(QtWidgets.QMainWindow):
         hw = detect_hardware_profile(self.cfg.get("hardware_profile", ""))
         self.hw_lbl.setText(tr(self.lang, "hw_deck" if hw == "steam_deck" else "hw_machine"))
         self._refresh_lang_buttons()
-        self._update_sidebar_nas_card(None if not self.cfg.get("shares") else True)
+        self._update_sidebar_nas_card(self._last_nas_state)
         for v in (self.view_nas, self.view_emulators, self.view_steam, self.view_saves):
             if hasattr(v, "retranslate"):
                 v.retranslate()

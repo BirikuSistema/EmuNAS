@@ -1,4 +1,5 @@
 """Pure-Python binary Valve VDF (shortcuts.vdf) parser/serializer, CRC32 AppID, and smart Steam collections."""
+import datetime
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
+from ..config import emulators_dir, save_cfg
 from ..models import GameEntry
 from ..system import HOME, sanitize_id, sh
 
@@ -213,7 +215,7 @@ def build_shortcut_entry(
         "AllowOverlay": 1,
         "OpenVR": 0,
         "Devkit": 0,
-        "DevkitGameID": "",
+        "DevkitGameID": f"emunas:{game.id}",
         "DevkitOverrideAppID": 0,
         "LastPlayTime": 0,
         "FlatpakAppID": "",
@@ -379,11 +381,190 @@ def apply_desktop_steam_input_configs(steam_config_dir: Path, games: list[GameEn
     return applied
 
 
-def _is_emunas_shortcut(entry: dict[str, Any]) -> bool:
-    tags = entry.get("tags", {})
+def _vdf_get(entry: dict[str, Any], key: str, default: Any = None) -> Any:
+    """Case-insensitive lookup inside a Steam shortcuts.vdf entry dict."""
+    if key in entry:
+        return entry[key]
+    low = key.lower()
+    for k, v in entry.items():
+        if str(k).lower() == low:
+            return v
+    return default
+
+
+def _entry_unsigned_appid(entry: dict[str, Any]) -> Optional[int]:
+    raw_id = _vdf_get(entry, "appid")
+    if isinstance(raw_id, int):
+        return raw_id & 0xFFFFFFFF
+    exe = str(_vdf_get(entry, "Exe", "") or "")
+    name = str(_vdf_get(entry, "AppName", "") or "")
+    if exe and name:
+        return compute_steam_appid(exe, name)
+    return None
+
+
+def _norm_exe_name_key(entry: dict[str, Any]) -> tuple[str, str]:
+    exe = str(_vdf_get(entry, "Exe", "") or "").strip().strip('"')
+    name = str(_vdf_get(entry, "AppName", "") or "").strip()
+    return (exe.lower(), name.lower())
+
+
+def _is_emunas_shortcut(
+    entry: dict[str, Any],
+    managed_appids: Optional[set[int]] = None,
+    managed_keys: Optional[set[tuple[str, str]]] = None,
+    emulators_prefix: str = "",
+) -> bool:
+    """
+    Identifies whether a shortcuts.vdf entry belongs to EmuNAS even after Steam
+    rewrites tag casing/keys or strips tags during cloud collection sync.
+    """
+    # 1. Tag check (case-insensitive key and value)
+    tags = _vdf_get(entry, "tags", {})
     if isinstance(tags, dict):
-        return "EmuNAS" in tags.values()
+        if any(str(v).strip().lower() == "emunas" for v in tags.values()):
+            return True
+
+    # 2. Persistent DevkitGameID marker written by EmuNAS
+    devkit_id = str(_vdf_get(entry, "DevkitGameID", "") or "")
+    if devkit_id.startswith("emunas:"):
+        return True
+
+    # 3. Known managed AppID (from previous sync or current sync targets)
+    if managed_appids:
+        aid = _entry_unsigned_appid(entry)
+        if aid is not None and aid in managed_appids:
+            return True
+
+    # 4. Exact (Exe, AppName) match against current EmuNAS entries
+    if managed_keys:
+        ek = _norm_exe_name_key(entry)
+        if ek[0] and ek[1] and ek in managed_keys:
+            return True
+
+    # 5. Legacy duplicate whose Exe points straight into EmuNAS-managed emulators directory
+    if emulators_prefix:
+        exe = str(_vdf_get(entry, "Exe", "") or "").strip().strip('"')
+        if exe and exe.startswith(emulators_prefix):
+            return True
+
     return False
+
+
+def get_synced_steam_appids(steam_config_dir: Optional[Path] = None, home_override: Optional[Path] = None) -> set[int]:
+    """Returns unsigned 32-bit AppIDs currently present in Steam's shortcuts.vdf."""
+    cfg_dir = steam_config_dir
+    if cfg_dir is None:
+        configs = find_steam_userdata_configs(home_override=home_override)
+        if not configs:
+            return set()
+        cfg_dir = configs[0]
+    vdf_path = cfg_dir / "shortcuts.vdf"
+    if not vdf_path.is_file():
+        return set()
+    try:
+        entries = parse_shortcuts_vdf(vdf_path.read_bytes())
+    except (OSError, ValueError):
+        return set()
+    out: set[int] = set()
+    for e in entries:
+        aid = _entry_unsigned_appid(e)
+        if aid is not None:
+            out.add(aid)
+    return out
+
+
+def _remove_appids_from_cloud_collections(steam_config_dir: Path, remove_appids: set[int]) -> None:
+    if not remove_appids:
+        return
+    cloud_file = steam_config_dir / "cloudstorage" / "cloud-storage-namespace-1.json"
+    if not cloud_file.is_file():
+        return
+    try:
+        data = json.loads(cloud_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return
+    if not isinstance(data, list):
+        return
+
+    ts = int(time.time())
+    changed = False
+    out: list[Any] = []
+    for item in data:
+        if not (isinstance(item, list) and len(item) >= 2):
+            out.append(item)
+            continue
+        key, meta = item[0], item[1]
+        if isinstance(key, str) and key.startswith("user-collections.") and isinstance(meta, dict) and not meta.get("is_deleted"):
+            raw_val = meta.get("value")
+            if isinstance(raw_val, str):
+                try:
+                    val = json.loads(raw_val)
+                    if isinstance(val, dict) and "filterSpec" not in val:
+                        old_added = [int(x) for x in val.get("added", []) if isinstance(x, int)]
+                        new_added = [aid for aid in old_added if aid not in remove_appids]
+                        if new_added != old_added:
+                            changed = True
+                            if key.startswith("user-collections.emunas-") and not new_added:
+                                # Drop empty EmuNAS-managed collection cleanly
+                                continue
+                            val["added"] = new_added
+                            try:
+                                next_ver = str(int(meta.get("version") or "0") + 1)
+                            except (TypeError, ValueError):
+                                next_ver = "1"
+                            meta = dict(meta)
+                            meta["timestamp"] = ts
+                            meta["version"] = next_ver
+                            meta["value"] = json.dumps(val, ensure_ascii=False)
+                            out.append([key, meta])
+                            continue
+                except json.JSONDecodeError:
+                    pass
+        out.append(item)
+
+    if changed:
+        _atomic_write_bytes_vdf(cloud_file, json.dumps(out, ensure_ascii=False).encode("utf-8"))
+
+
+def _atomic_write_bytes_vdf(dst: Path, payload: bytes) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".emunas_vdf_", dir=str(dst.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _remove_controller_entries(steam_config_dir: Path, remove_appids: set[int]) -> None:
+    if not remove_appids:
+        return
+    userid = steam_config_dir.parent.name
+    steam_base = steam_config_dir.parent.parent.parent
+    configset = steam_base / "steamapps" / "common" / "Steam Controller Configs" / userid / "config" / "configset_controller_neptune.vdf"
+    if not configset.is_file():
+        return
+    try:
+        root = parse_text_vdf(configset.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return
+    cc = root.get("controller_config")
+    if not isinstance(cc, dict):
+        return
+    changed = False
+    for aid in remove_appids:
+        k = str(aid)
+        if k in cc:
+            cc.pop(k, None)
+            changed = True
+    if changed:
+        _atomic_write_bytes_vdf(configset, serialize_text_vdf(root).encode("utf-8"))
 
 
 def list_steam_collections(steam_config_dir: Optional[Path] = None, home_override: Optional[Path] = None) -> list[dict[str, Any]]:
@@ -566,40 +747,66 @@ def sync_games_to_steam(
         shutil.copy2(str(vdf_path), str(bak_path))
         existing = parse_shortcuts_vdf(vdf_path.read_bytes())
 
-    old_emunas_appids = {
-        int(e["appid"]) & 0xFFFFFFFF
-        for e in existing
-        if _is_emunas_shortcut(e) and isinstance(e.get("appid"), int)
+    managed_appids_cfg = {
+        int(x) & 0xFFFFFFFF for x in (cfg.get("steam", {}).get("managed_appids", []) if cfg else [])
+        if isinstance(x, int)
     }
-    preserved = [e for e in existing if not _is_emunas_shortcut(e)]
 
-    managed = []
+    managed: list[dict[str, Any]] = []
+    new_managed_appids: set[int] = set()
+    new_managed_keys: set[tuple[str, str]] = set()
+    seen_managed_ids: set[int] = set()
     for g in games:
         if not g.included:
             continue
         col_name = resolve_game_collection(g, cfg, use_collections=use_collections)
-        managed.append(build_shortcut_entry(g, use_collections=use_collections, collection_name=col_name))
-    merged = preserved + managed
+        entry_dict = build_shortcut_entry(g, use_collections=use_collections, collection_name=col_name)
+        aid_u = int(entry_dict["appid"]) & 0xFFFFFFFF
+        if aid_u in seen_managed_ids:
+            continue
+        seen_managed_ids.add(aid_u)
+        managed.append(entry_dict)
+        new_managed_appids.add(aid_u)
+        new_managed_keys.add(_norm_exe_name_key(entry_dict))
 
-    payload = serialize_shortcuts_vdf(merged)
-    fd, tmp = tempfile.mkstemp(prefix=".emunas_vdf_", dir=str(steam_config_dir))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-        os.replace(tmp, vdf_path)
-    except Exception:
+    # Also treat all scanned game appids/keys (including excluded ones) as EmuNAS-owned so toggling off removes them
+    all_target_appids: set[int] = set(new_managed_appids) | set(managed_appids_cfg)
+    all_target_keys: set[tuple[str, str]] = set(new_managed_keys)
+    for g in games:
+        exe = f'"{g.launch_cmd}"'
+        all_target_appids.add(compute_steam_appid(exe, g.title))
+        all_target_keys.add((g.launch_cmd.strip().lower(), g.title.strip().lower()))
+
+    emu_prefix = ""
+    if cfg is not None:
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            emu_dir_str = str(emulators_dir(cfg)).rstrip("/")
+            if emu_dir_str:
+                emu_prefix = emu_dir_str + "/"
+        except Exception:
+            emu_prefix = ""
+
+    old_emunas_appids = {
+        aid for e in existing
+        if _is_emunas_shortcut(e, all_target_appids, all_target_keys, emu_prefix)
+        and (aid := _entry_unsigned_appid(e)) is not None
+    }
+    preserved = [
+        e for e in existing
+        if not _is_emunas_shortcut(e, all_target_appids, all_target_keys, emu_prefix)
+    ]
+
+    # Deduplicate any accidental exact duplicates inside preserved entries? No, keep user's untouched.
+    merged = preserved + managed
+    payload = serialize_shortcuts_vdf(merged)
+    _atomic_write_bytes_vdf(vdf_path, payload)
 
     if use_collections or (steam_config_dir / "cloudstorage" / "cloud-storage-namespace-1.json").is_file():
         _update_steam_cloud_collections(
             steam_config_dir,
             games,
             cfg=cfg,
-            all_managed_appids=old_emunas_appids,
+            all_managed_appids=old_emunas_appids | all_target_appids,
             use_collections=use_collections,
         )
 
@@ -625,10 +832,106 @@ def sync_games_to_steam(
                 shutil.copy2(src_str, str(grid_dir / dst_name))
                 art_copied += 1
 
+    if cfg is not None:
+        st_cfg = cfg.setdefault("steam", {})
+        st_cfg["managed_appids"] = sorted(new_managed_appids)
+        st_cfg["last_sync"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        save_cfg(cfg)
+
     return {
         "synced": len(managed),
         "preserved": len(preserved),
+        "removed_old": len(existing) - len(preserved),
         "artwork_files": art_copied,
         "desktop_input_apps": desktop_applied,
         "vdf_path": str(vdf_path),
+    }
+
+
+def remove_games_from_steam(
+    log,
+    target_appids: set[int],
+    steam_config_dir: Path,
+    close_steam: bool = True,
+    cfg: Optional[dict] = None,
+    remove_all_emunas: bool = False,
+) -> dict[str, Any]:
+    """
+    Removes specific AppIDs (or all EmuNAS shortcuts) from shortcuts.vdf,
+    static cloud collections, Steam Controller configs, and config/grid/.
+    """
+    if close_steam:
+        close_steam_cleanly(log)
+
+    vdf_path = steam_config_dir / "shortcuts.vdf"
+    target_unsigned = {int(a) & 0xFFFFFFFF for a in target_appids}
+    managed_cfg = {
+        int(x) & 0xFFFFFFFF for x in (cfg.get("steam", {}).get("managed_appids", []) if cfg else [])
+        if isinstance(x, int)
+    }
+
+    existing: list[dict[str, Any]] = []
+    if vdf_path.is_file():
+        bak_path = steam_config_dir / "shortcuts.vdf.emunas.bak"
+        shutil.copy2(str(vdf_path), str(bak_path))
+        existing = parse_shortcuts_vdf(vdf_path.read_bytes())
+
+    emu_prefix = ""
+    if cfg is not None:
+        try:
+            emu_dir_str = str(emulators_dir(cfg)).rstrip("/")
+            if emu_dir_str:
+                emu_prefix = emu_dir_str + "/"
+        except Exception:
+            emu_prefix = ""
+
+    kept: list[dict[str, Any]] = []
+    removed_ids: set[int] = set(target_unsigned)
+    removed_count = 0
+
+    for entry in existing:
+        aid = _entry_unsigned_appid(entry)
+        should_remove = False
+        if remove_all_emunas:
+            should_remove = _is_emunas_shortcut(entry, managed_cfg, None, emu_prefix)
+        elif aid is not None and aid in target_unsigned:
+            should_remove = True
+        if should_remove:
+            removed_count += 1
+            if aid is not None:
+                removed_ids.add(aid)
+        else:
+            kept.append(entry)
+
+    if existing:
+        _atomic_write_bytes_vdf(vdf_path, serialize_shortcuts_vdf(kept))
+
+    _remove_appids_from_cloud_collections(steam_config_dir, removed_ids)
+    _remove_controller_entries(steam_config_dir, removed_ids)
+
+    grid_dir = steam_config_dir / "grid"
+    art_removed = 0
+    if grid_dir.is_dir():
+        for aid in removed_ids:
+            for suffix in ("p.png", ".png", "_hero.png", "_logo.png"):
+                p = grid_dir / f"{aid}{suffix}"
+                if p.is_file():
+                    try:
+                        p.unlink()
+                        art_removed += 1
+                    except OSError:
+                        pass
+
+    if cfg is not None:
+        st_cfg = cfg.setdefault("steam", {})
+        cur_managed = {
+            int(x) & 0xFFFFFFFF for x in st_cfg.get("managed_appids", []) if isinstance(x, int)
+        }
+        st_cfg["managed_appids"] = [] if remove_all_emunas else sorted(cur_managed - removed_ids)
+        save_cfg(cfg)
+
+    return {
+        "removed": removed_count,
+        "artwork_removed": art_removed,
+        "remaining": len(kept),
     }

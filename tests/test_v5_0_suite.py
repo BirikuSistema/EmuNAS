@@ -202,7 +202,8 @@ def test_custom_emulator_symlink_unification_and_rom_scan(tmp_path: Path):
     assert get_emulator(plugin.id, cfg) is None
 
 
-def test_smart_steam_collections_preserve_existing_steam_games(tmp_path: Path):
+def test_smart_steam_collections_preserve_existing_steam_games(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("emunas.services.steam_vdf.save_cfg", lambda _c: None)
     cfg_dir = tmp_path / "userdata" / "1001" / "config"
     cloud_dir = cfg_dir / "cloudstorage"
     cloud_dir.mkdir(parents=True)
@@ -419,7 +420,8 @@ def test_switch_profiles_dat_preserved_and_orphans_reconciled(tmp_path: Path):
     assert (slot_zero / "9203942A08C06338912B48773EB30016" / "0100152000022000" / "save.dat").read_bytes() == b"MK8DX"
 
 
-def test_steam_launch_options_include_fullscreen_and_batch_flags(tmp_path: Path):
+def test_steam_launch_options_include_fullscreen_and_batch_flags(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("emunas.services.steam_vdf.save_cfg", lambda _c: None)
     emu_base = tmp_path / "Emulation"
     roms = emu_base / "roms"
     (roms / "switch2").mkdir(parents=True)
@@ -455,7 +457,8 @@ def test_steam_launch_options_include_fullscreen_and_batch_flags(tmp_path: Path)
     assert "--no-gui " in shortcuts["BLUS12345"] and "USRDIR/EBOOT.BIN" in shortcuts["BLUS12345"]
 
 
-def test_installed_emulators_added_to_steam_with_desktop_mouse_input(tmp_path: Path):
+def test_installed_emulators_added_to_steam_with_desktop_mouse_input(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("emunas.services.steam_vdf.save_cfg", lambda _c: None)
     emu_base = tmp_path / "Emulation"
     emus_dir = emu_base / "emulators"
     emus_dir.mkdir(parents=True)

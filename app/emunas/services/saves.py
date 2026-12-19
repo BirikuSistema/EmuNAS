@@ -300,6 +300,19 @@ def sync_saves_for_share(
 
     loc_scan = (local_saves / emulator_filter) if emulator_filter else local_saves
     nas_scan = (nas_saves / emulator_filter) if emulator_filter else nas_saves
+
+    # Reconcile multi-machine profile UUIDs BEFORE diffing so orphaned folders don't ping-pong
+    try:
+        from .storage import reconcile_all_emulator_profiles
+        reconcile_all_emulator_profiles(
+            cfg,
+            nas_saves_root=nas_saves,
+            local_saves_override=local_saves,
+            log=log,
+        )
+    except Exception as e:  # noqa: BLE001
+        write_log(f"Pre-sync profile reconcile notice: {e}")
+
     loc_files = _walk_saves_files(loc_scan)
     nas_files = _walk_saves_files(nas_scan)
 
@@ -373,14 +386,21 @@ def sync_saves_for_share(
 
     if to_local:
         try:
-            from .storage import reconcile_all_switch_profiles
-            reconcile_all_switch_profiles(cfg, log=log)
+            from .storage import reconcile_all_emulator_profiles
+            reconcile_all_emulator_profiles(
+                cfg,
+                nas_saves_root=nas_saves,
+                local_saves_override=local_saves,
+                log=log,
+            )
         except Exception as e:  # noqa: BLE001
-            write_log(f"Switch profile reconcile notice: {e}")
+            write_log(f"Post-sync profile reconcile notice: {e}")
 
     _prune_old_backups(bdir, keep=max_keep)
     if nas_backups_root.is_dir():
         _prune_old_backups(nas_backups_root, keep=max_keep)
+
+    cfg["last_saves_sync"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     return {
         "uploaded": len(to_nas),
@@ -562,5 +582,16 @@ def restore_saves_backup(
                 _atomic_copy_file(loc_dst, nas_dst)
             except OSError as e:
                 write_log(f"Restore NAS push warning ({rel}): {e}")
+
+    try:
+        from .storage import reconcile_all_emulator_profiles
+        reconcile_all_emulator_profiles(
+            cfg,
+            nas_saves_root=_saves_nas_dir(nas_share) if nas_share else None,
+            local_saves_override=local_saves,
+            log=log,
+        )
+    except Exception as e:  # noqa: BLE001
+        write_log(f"Post-restore profile reconcile notice: {e}")
 
     return len(restored_paths)

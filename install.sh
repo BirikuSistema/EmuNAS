@@ -26,6 +26,11 @@ mkdir -p "$TARGET_DIR" "$APPS_DIR" "$DESKTOP_DIR"
 echo "-> Copying application files to $TARGET_DIR..."
 cp -f "$SCRIPT_DIR/app/emunas_app.py" "$TARGET_DIR/emunas_app.py"
 cp -f "$SCRIPT_DIR/app/emunas_app.py" "$TARGET_DIR/nas_roms_app.py"
+rm -rf "$TARGET_DIR/emunas"
+cp -r "$SCRIPT_DIR/app/emunas" "$TARGET_DIR/emunas"
+if [ -f "$SCRIPT_DIR/app/emunas.pyz" ]; then
+    cp -f "$SCRIPT_DIR/app/emunas.pyz" "$TARGET_DIR/emunas.pyz"
+fi
 cp -f "$SCRIPT_DIR/app/emunas.svg" "$TARGET_DIR/emunas.svg"
 cp -f "$SCRIPT_DIR/app/emunas.svg" "$TARGET_DIR/nas-roms.svg"
 chmod +x "$TARGET_DIR/emunas_app.py" "$TARGET_DIR/nas_roms_app.py"

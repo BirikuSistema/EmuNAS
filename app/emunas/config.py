@@ -11,6 +11,9 @@ from .i18n import detect_default_lang
 from .system import CONF_DIR, GID, HOME, UID, sanitize_id
 
 CONF_FILE = CONF_DIR / "config.json"
+CONF_BACKUP_FILE = CONF_DIR / "config.json.bak"
+SGDB_KEY_FILE = CONF_DIR / "steamgriddb_api_key"
+STEAM_LIBRARY_CACHE_FILE = CONF_DIR / "steam_library_cache.json"
 APPIMAGE_PATH_FILE = CONF_DIR / "appimage_path"
 MOUNT_BASE = HOME / "mounts" / "NAS"
 USER_PLACES_FILE = HOME / ".local" / "share" / "user-places.xbel"
@@ -18,8 +21,11 @@ USER_PLACES_FILE = HOME / ".local" / "share" / "user-places.xbel"
 SYS_DIR = "/etc/nas-roms"
 ENSURE_SCRIPT = f"{SYS_DIR}/ensure-deps.sh"
 PKG_FILE = f"{SYS_DIR}/packages"
+UNITS_FILE = f"{SYS_DIR}/units"
+USER_ENV_FILE = f"{SYS_DIR}/user_env"
 CRED_FILE = f"{SYS_DIR}/smb-credentials"
 ENSURE_UNIT = "nas-roms-ensure-deps.service"
+ENSURE_TIMER = "nas-roms-ensure-deps.timer"
 SAVES_SYNC_SERVICE = "nas-roms-saves-sync.service"
 SAVES_SYNC_TIMER = "nas-roms-saves-sync.timer"
 UNIT_DIR = "/etc/systemd/system"
@@ -163,6 +169,7 @@ def default_cfg() -> dict[str, Any]:
         "steam": {
             "api_key": "",
             "excluded_games": [],
+            "managed_appids": [],
             "use_collections": True,
             "include_emulators": True,
             "console_collections": {},
@@ -425,31 +432,182 @@ def migrate_config(raw: dict[str, Any]) -> dict[str, Any]:
             cfg["steam"]["game_collections"] = {}
         if not isinstance(cfg["steam"].get("excluded_games"), list):
             cfg["steam"]["excluded_games"] = []
+        if not isinstance(cfg["steam"].get("managed_appids"), list):
+            cfg["steam"]["managed_appids"] = []
+        else:
+            cleaned_ids = []
+            for x in cfg["steam"]["managed_appids"]:
+                try:
+                    cleaned_ids.append(int(x) & 0xFFFFFFFF)
+                except (TypeError, ValueError):
+                    pass
+            cfg["steam"]["managed_appids"] = sorted(set(cleaned_ids))
         cfg["steam"].setdefault("include_emulators", True)
 
     cfg["schema_version"] = 5
     return cfg
 
 
-def load_cfg(conf_file: Optional[Path] = None) -> dict[str, Any]:
+def _nas_sgdb_key_file(cfg: dict) -> Optional[Path]:
+    shares = cfg.get("shares", [])
+    if not shares or not shares[0].get("sync_media"):
+        return None
+    nas_base = share_emulation_nas_base(shares[0])
+    if not nas_base.is_dir():
+        return None
+    return nas_base / "downloaded_media" / "steamgrid" / ".sgdb_key"
+
+
+def _write_secret_file(path: Path, value: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".emunas_key_", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(value)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        pass
+
+
+def get_steamgriddb_api_key(cfg: dict, key_file: Optional[Path] = None, allow_nas: bool = True) -> str:
+    """
+    Returns SteamGridDB API key, auto-recovering from local backup file,
+    shared NAS file (when sync_media is enabled), or STEAMGRIDDB_API_KEY env var.
+    """
+    steam_cfg = cfg.setdefault("steam", {})
+    key = str(steam_cfg.get("api_key") or "").strip()
+    if key:
+        return key
+
+    target_file = key_file or SGDB_KEY_FILE
+    if target_file.is_file():
+        try:
+            val = target_file.read_text(encoding="utf-8").strip()
+            if val:
+                steam_cfg["api_key"] = val
+                return val
+        except OSError:
+            pass
+
+    if allow_nas:
+        nas_key = _nas_sgdb_key_file(cfg)
+        if nas_key is not None and nas_key.is_file():
+            try:
+                val = nas_key.read_text(encoding="utf-8").strip()
+                if val:
+                    steam_cfg["api_key"] = val
+                    _write_secret_file(target_file, val)
+                    return val
+            except OSError:
+                pass
+
+    env_key = str(os.environ.get("STEAMGRIDDB_API_KEY") or "").strip()
+    if env_key:
+        steam_cfg["api_key"] = env_key
+        return env_key
+    return ""
+
+
+def set_steamgriddb_api_key(
+    cfg: dict,
+    api_key: str,
+    key_file: Optional[Path] = None,
+    conf_file: Optional[Path] = None,
+    sync_nas: bool = True,
+) -> str:
+    """Persists SteamGridDB API key into config.json, local 0600 backup, and NAS (when sync_media is enabled)."""
+    clean = (api_key or "").strip()
+    cfg.setdefault("steam", {})["api_key"] = clean
+    save_cfg(cfg, conf_file=conf_file)
+
+    target_file = key_file or SGDB_KEY_FILE
+    if clean:
+        _write_secret_file(target_file, clean)
+        if sync_nas:
+            nas_key = _nas_sgdb_key_file(cfg)
+            if nas_key is not None:
+                _write_secret_file(nas_key, clean)
+    else:
+        try:
+            target_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if sync_nas:
+            nas_key = _nas_sgdb_key_file(cfg)
+            if nas_key is not None:
+                try:
+                    nas_key.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return clean
+
+
+def load_cfg(conf_file: Optional[Path] = None, key_file: Optional[Path] = None) -> dict[str, Any]:
     target = conf_file or CONF_FILE
+    bak = target.with_name(f"{target.name}.bak")
+    cfg: Optional[dict[str, Any]] = None
+
     if target.exists():
         try:
             raw = json.loads(target.read_text(encoding="utf-8"))
-            return migrate_config(raw)
+            cfg = migrate_config(raw)
+        except (json.JSONDecodeError, OSError):
+            # Keep corrupt copy for diagnostics and attempt recovery from backup
+            try:
+                corrupt_dst = target.with_name(f"{target.name}.corrupt")
+                if target.is_file():
+                    os.replace(target, corrupt_dst)
+            except OSError:
+                pass
+
+    if cfg is None and bak.exists():
+        try:
+            raw_bak = json.loads(bak.read_text(encoding="utf-8"))
+            cfg = migrate_config(raw_bak)
+            save_cfg(cfg, conf_file=target)
         except (json.JSONDecodeError, OSError):
             pass
-    return default_cfg()
+
+    if cfg is None:
+        cfg = default_cfg()
+
+    # Auto-recover SteamGridDB API key from local backup or shared NAS file
+    if not str(cfg.get("steam", {}).get("api_key") or "").strip():
+        get_steamgriddb_api_key(cfg, key_file=key_file, allow_nas=True)
+    return cfg
 
 
 def save_cfg(cfg: dict[str, Any], conf_file: Optional[Path] = None) -> None:
     target = conf_file or CONF_FILE
+    bak = target.with_name(f"{target.name}.bak")
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(cfg, indent=2, ensure_ascii=False)
     fd, tmp = tempfile.mkstemp(prefix=".emunas_cfg_", dir=str(target.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)
+        if target.is_file():
+            try:
+                # Only update backup if current config.json is valid JSON
+                existing_txt = target.read_text(encoding="utf-8")
+                json.loads(existing_txt)
+                bak_fd, bak_tmp = tempfile.mkstemp(prefix=".emunas_bak_", dir=str(target.parent))
+                with os.fdopen(bak_fd, "w", encoding="utf-8") as bf:
+                    bf.write(existing_txt)
+                os.replace(bak_tmp, bak)
+            except (json.JSONDecodeError, OSError):
+                pass
         os.replace(tmp, target)
     except Exception:
         try:

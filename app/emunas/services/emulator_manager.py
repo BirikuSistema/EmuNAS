@@ -13,7 +13,8 @@ from typing import Optional
 from .. import APP_TITLE, VERSION
 from ..config import MOUNT_BASE, emulation_base_dir, emulators_dir, save_cfg
 from ..emulators.base import EmulatorPlugin
-from ..system import sh
+from ..system import sh, write_log
+from .github_client import fetch_github_json
 
 _FLATPAK_CACHE: tuple[float, set[str]] = (0.0, set())
 _FLATPAK_TTL = 30.0
@@ -44,20 +45,20 @@ def _normalize_github_repo(raw: str) -> Optional[str]:
     return None
 
 
-def resolve_github_appimage(github_repo: str, asset_patterns: list[str], timeout: float = 10.0) -> tuple[str, str]:
-    """Returns (version_tag, download_url) for the matching x86_64 AppImage asset."""
+def resolve_github_appimage(
+    github_repo: str,
+    asset_patterns: list[str],
+    timeout: float = 10.0,
+    ttl_sec: float = 600.0,
+) -> tuple[str, str]:
+    """Returns (version_tag, download_url) for the matching x86_64 AppImage asset (ETag + 10m TTL cached)."""
     if not github_repo:
         raise RuntimeError("No GitHub repository configured for this emulator; enter a custom URL or choose a local .AppImage.")
     api_url = f"https://api.github.com/repos/{github_repo}/releases/latest"
-    req = urllib.request.Request(
-        api_url,
-        headers={"User-Agent": f"{APP_TITLE}/{VERSION}", "Accept": "application/vnd.github+json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    data = fetch_github_json(api_url, ttl_sec=ttl_sec, timeout=timeout, use_cache=True)
 
-    tag = (data.get("tag_name") or "").strip()
-    assets = data.get("assets", [])
+    tag = (data.get("tag_name") or "").strip() if isinstance(data, dict) else ""
+    assets = data.get("assets", []) if isinstance(data, dict) else []
     pats_low = [p.lower() for p in asset_patterns]
 
     for asset in assets:
@@ -219,4 +220,12 @@ def install_or_update_emulator(
     if saved_url:
         st["custom_url"] = saved_url
     save_cfg(cfg)
+
+    # Automatically connect unified save symlinks when an emulator is installed or updated
+    try:
+        from .storage import link_unified_saves
+        link_unified_saves(plugin, cfg)
+    except OSError as e:
+        write_log(f"Auto save-link warning ({plugin.id}): {e}")
+
     return dst

@@ -19,10 +19,11 @@ except ImportError:  # pragma: no cover
         QtCore = QtWidgets = None
 
 from emunas import APP_ID, APP_TITLE, VERSION
-from emunas.config import load_cfg
-from emunas.services.mounts import apply_config, get_status, repair, uninstall
+from emunas.config import load_cfg, save_cfg
+from emunas.services.mounts import apply_config, apply_links, get_status, repair, trigger_and_verify_mount, uninstall
 from emunas.services.network import port_open
 from emunas.services.saves import sync_saves_for_share
+from emunas.services.storage import reconcile_all_emulator_profiles
 from emunas.services.updater import check_for_updates, perform_update
 from emunas.system import UID, USER, Root, valid_host, write_log
 
@@ -56,6 +57,15 @@ def run_cli(args) -> int:
             print(f"Update failed: {e}", file=sys.stderr)
             return 1
 
+    if args.verify_links:
+        for s in cfg.get("shares", [])[:1]:
+            trigger_and_verify_mount(s, timeout_sec=10, require_subdir=False)
+        errs = apply_links(print, cfg)
+        reconcile_all_emulator_profiles(cfg, log=print)
+        for e in errs:
+            print(f"Link warning: {e}", file=sys.stderr)
+        return 0 if not errs else 1
+
     if args.sync_saves:
         shares = [s for s in cfg.get("shares", []) if s.get("sync_saves")]
         if not shares:
@@ -68,6 +78,7 @@ def run_cli(args) -> int:
         for s in shares:
             try:
                 res = sync_saves_for_share(print, cfg, s)
+                save_cfg(cfg)
                 msg = f"Saves sync ({s['name']}): +{res['uploaded']} up, +{res['downloaded']} down"
                 print(msg)
                 write_log(msg)
@@ -176,6 +187,7 @@ def main():
     parser.add_argument("--status", action="store_true", help="Show current mount status")
     parser.add_argument("--update", action="store_true", help="Check and install EmuNAS updates from GitHub")
     parser.add_argument("--sync-saves", action="store_true", help="Backup and sync saves with mounted NAS")
+    parser.add_argument("--verify-links", action="store_true", help="Verify and repair local NAS symlinks and emulator profiles")
     parser.add_argument("--repair", action="store_true", help="Repair packages and remount")
     parser.add_argument("--apply", action="store_true", help="Apply saved configuration")
     parser.add_argument("--uninstall", action="store_true", help="Remove mounts and restore folders")
@@ -186,7 +198,7 @@ def main():
         print("Please run EmuNAS as your normal user (e.g. deck), not as root.")
         sys.exit(1)
 
-    if args.status or args.update or args.sync_saves or args.repair or args.apply or args.uninstall:
+    if args.status or args.update or args.sync_saves or args.verify_links or args.repair or args.apply or args.uninstall:
         sys.exit(run_cli(args))
 
     if QtWidgets is None:
