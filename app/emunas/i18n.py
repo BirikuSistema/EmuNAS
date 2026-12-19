@@ -142,6 +142,10 @@ STRINGS = {
         "steam_empty": "Pulsa «Escanear» para detectar ROMs y títulos instalados.",
         "steam_no_account": "No se detectó ninguna cuenta de Steam en ~/.steam/steam/userdata.",
         "steam_sync_ok": "Sincronizados {count} juegos en Steam ({user}).",
+        "steam_sync_ok_restart": "Sincronizados {count} juegos en Steam ({user}).\n\nReinicia Steam para ver los cambios.",
+        "steam_sync_ok_restarted": "Sincronizados {count} juegos en Steam ({user}).\n\nSteam se ha reiniciado en segundo plano.",
+        "steam_col_new_prompt": "Nombre de la nueva colección en Steam:",
+        "steam_col_new_btn_tip": "Crear nueva colección personalizada",
         "steam_last_sync": "Última sync: {date}",
         "steam_never_synced": "Sin sincronizar",
         "steam_selected_count": "{n} seleccionados",
@@ -154,6 +158,8 @@ STRINGS = {
         "steam_remove_confirm_many": "¿Eliminar {n} entradas seleccionadas de Steam (accesos directos, colecciones y carátulas)?",
         "steam_remove_all_confirm": "¿Eliminar TODAS las entradas gestionadas por EmuNAS de Steam?",
         "steam_remove_ok": "Eliminadas {count} entradas de Steam.",
+        "steam_remove_ok_restart": "Eliminadas {count} entradas de Steam.\n\nReinicia Steam para aplicar los cambios.",
+        "steam_remove_ok_restarted": "Eliminadas {count} entradas de Steam.\n\nSteam se ha reiniciado en segundo plano.",
         "steam_in_steam_badge": "✓ Steam",
 
         # View 4: Saves & Backups
@@ -318,6 +324,10 @@ STRINGS = {
         "steam_empty": "Click «Scan» to detect ROMs and installed titles.",
         "steam_no_account": "No Steam account detected in ~/.steam/steam/userdata.",
         "steam_sync_ok": "Synced {count} games to Steam ({user}).",
+        "steam_sync_ok_restart": "Synced {count} games to Steam ({user}).\n\nRestart Steam to see the changes.",
+        "steam_sync_ok_restarted": "Synced {count} games to Steam ({user}).\n\nSteam has been restarted in the background.",
+        "steam_col_new_prompt": "New Steam collection name:",
+        "steam_col_new_btn_tip": "Create new custom collection",
         "steam_last_sync": "Last sync: {date}",
         "steam_never_synced": "Never synced",
         "steam_selected_count": "{n} selected",
@@ -330,6 +340,8 @@ STRINGS = {
         "steam_remove_confirm_many": "Remove {n} selected entries from Steam (shortcuts, collections, and artwork)?",
         "steam_remove_all_confirm": "Remove ALL EmuNAS-managed entries from Steam?",
         "steam_remove_ok": "Removed {count} entries from Steam.",
+        "steam_remove_ok_restart": "Removed {count} entries from Steam.\n\nRestart Steam to apply the changes.",
+        "steam_remove_ok_restarted": "Removed {count} entries from Steam.\n\nSteam has been restarted in the background.",
         "steam_in_steam_badge": "✓ Steam",
 
         # View 4: Saves & Backups

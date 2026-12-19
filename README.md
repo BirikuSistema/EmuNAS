@@ -1,6 +1,6 @@
 # EmuNAS — Autonomous Emulation & NAS Suite for SteamOS / Linux
 
-[![Version: v5.1.0](https://img.shields.io/badge/Version-v5.1.0-3b82f6.svg)](CHANGELOG.md)
+[![Version: v5.1.1](https://img.shields.io/badge/Version-v5.1.1-3b82f6.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
 [![Platform: SteamOS / Linux x86_64](https://img.shields.io/badge/Platform-SteamOS%20%7C%20Linux%20x86__64-6366f1.svg)](#)
 [![Format: AppImage](https://img.shields.io/badge/Download-.AppImage-60a5fa.svg)](#quick-start--inicio-rápido)

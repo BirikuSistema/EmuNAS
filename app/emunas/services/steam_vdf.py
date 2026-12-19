@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import tempfile
 import time
 import zlib
@@ -138,9 +139,89 @@ def is_steam_running() -> bool:
     return sh(["pgrep", "-x", "steam"], timeout=3).returncode == 0
 
 
-def close_steam_cleanly(log=None, timeout_sec: int = 12) -> bool:
+def is_gaming_mode() -> bool:
+    """Detects SteamOS Gaming Mode (gamescope-session) where killing Steam freezes the compositor."""
+    if os.environ.get("GAMESCOPE_WAYLAND_DISPLAY", "").strip():
+        return True
+    for var in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"):
+        if "gamescope" in os.environ.get(var, "").lower():
+            return True
+    # Only treat active gamescope process as Gaming Mode when not running under a standard desktop WM
+    if sh(["pgrep", "-x", "gamescope"], timeout=2).returncode == 0:
+        if not any(os.environ.get(v, "").lower() in ("kde", "plasma", "gnome", "xfce", "sway", "hyprland")
+                   for v in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP")):
+            return True
+    return False
+
+
+def is_launched_from_steam() -> bool:
+    """Detects whether EmuNAS itself is running as a child process of Steam."""
+    for var in ("SteamAppId", "SteamGameId", "STEAM_ZENITY"):
+        if os.environ.get(var, "").strip():
+            return True
+    # Walk parent chain up to 6 levels checking for steam / reaper
+    try:
+        pid = os.getppid()
+        for _ in range(6):
+            if pid <= 1:
+                break
+            comm_p = Path(f"/proc/{pid}/comm")
+            if not comm_p.is_file():
+                break
+            comm = comm_p.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if comm in ("steam", "reaper"):
+                return True
+            stat_p = Path(f"/proc/{pid}/stat")
+            if not stat_p.is_file():
+                break
+            txt = stat_p.read_text(encoding="utf-8", errors="ignore")
+            rparen = txt.rfind(")")
+            if rparen == -1:
+                break
+            parts = txt[rparen + 2 :].split()
+            pid = int(parts[1]) if len(parts) > 1 else 0
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def can_safely_restart_steam() -> bool:
+    """Returns False in Gaming Mode or when launched inside Steam (killing Steam hangs the session)."""
+    return not is_launched_from_steam() and not is_gaming_mode()
+
+
+def relaunch_steam_silent(log=None) -> bool:
+    """Relaunches Steam detached in Desktop Mode so Steam Input trackpads/controls recover immediately."""
+    if not shutil.which("steam"):
+        return False
+    if log:
+        log("Restarting Steam...")
+    env = dict(os.environ)
+    for k in ("PYTHONHOME", "PYTHONPATH", "LD_LIBRARY_PATH"):
+        env.pop(k, None)
+    try:
+        subprocess.Popen(
+            ["steam", "-silent"],
+            env=env,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def close_steam_cleanly(log=None, timeout_sec: int = 10, allow_kill: bool = False) -> bool:
+    """
+    Attempts a graceful Steam shutdown in Desktop Mode only.
+    Never sends pkill by default and never shuts down Steam in Gaming Mode or as a child of Steam.
+    """
     if not is_steam_running():
         return True
+    if not can_safely_restart_steam():
+        return False
     if log:
         log("Closing Steam...")
     sh(["steam", "-shutdown"], timeout=5)
@@ -149,9 +230,28 @@ def close_steam_cleanly(log=None, timeout_sec: int = 12) -> bool:
         if not is_steam_running():
             return True
         time.sleep(0.5)
-    sh(["pkill", "-TERM", "-x", "steam"], timeout=3)
-    time.sleep(1.0)
+    if allow_kill:
+        sh(["pkill", "-TERM", "-x", "steam"], timeout=3)
+        time.sleep(1.0)
     return not is_steam_running()
+
+
+def prepare_steam_for_write(log=None, close_steam: bool = True) -> dict[str, bool]:
+    """Determines whether Steam can be closed/restarted safely before modifying VDF/cloudstorage."""
+    if not close_steam:
+        return {"was_running": False, "closed": True, "restart_required": False, "can_relaunch": False}
+    was_running = is_steam_running()
+    if not was_running:
+        return {"was_running": False, "closed": True, "restart_required": False, "can_relaunch": False}
+    if not can_safely_restart_steam():
+        return {"was_running": True, "closed": False, "restart_required": True, "can_relaunch": False}
+    closed = close_steam_cleanly(log, timeout_sec=10, allow_kill=False)
+    return {
+        "was_running": True,
+        "closed": closed,
+        "restart_required": not closed,
+        "can_relaunch": closed,
+    }
 
 
 def resolve_game_collection(game: GameEntry, cfg: Optional[dict] = None, use_collections: bool = True) -> str:
@@ -451,26 +551,41 @@ def _is_emunas_shortcut(
     return False
 
 
+def _sorted_userdata_configs(home_override: Optional[Path] = None) -> list[Path]:
+    """Returns userdata/<id>/config dirs sorted by most recent activity (shortcuts.vdf / cloudstorage mtime)."""
+    configs = find_steam_userdata_configs(home_override=home_override)
+
+    def _mtime(cfg_dir: Path) -> float:
+        best = 0.0
+        for rel in ("shortcuts.vdf", "cloudstorage/cloud-storage-namespace-1.json"):
+            p = cfg_dir / rel
+            try:
+                if p.is_file():
+                    best = max(best, p.stat().st_mtime)
+            except OSError:
+                pass
+        return best
+
+    configs.sort(key=_mtime, reverse=True)
+    return configs
+
+
 def get_synced_steam_appids(steam_config_dir: Optional[Path] = None, home_override: Optional[Path] = None) -> set[int]:
-    """Returns unsigned 32-bit AppIDs currently present in Steam's shortcuts.vdf."""
-    cfg_dir = steam_config_dir
-    if cfg_dir is None:
-        configs = find_steam_userdata_configs(home_override=home_override)
-        if not configs:
-            return set()
-        cfg_dir = configs[0]
-    vdf_path = cfg_dir / "shortcuts.vdf"
-    if not vdf_path.is_file():
-        return set()
-    try:
-        entries = parse_shortcuts_vdf(vdf_path.read_bytes())
-    except (OSError, ValueError):
-        return set()
+    """Returns unsigned 32-bit AppIDs currently present in Steam's shortcuts.vdf (all accounts when dir omitted)."""
+    cfg_dirs = [steam_config_dir] if steam_config_dir is not None else _sorted_userdata_configs(home_override=home_override)
     out: set[int] = set()
-    for e in entries:
-        aid = _entry_unsigned_appid(e)
-        if aid is not None:
-            out.add(aid)
+    for cfg_dir in cfg_dirs:
+        vdf_path = cfg_dir / "shortcuts.vdf"
+        if not vdf_path.is_file():
+            continue
+        try:
+            entries = parse_shortcuts_vdf(vdf_path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        for e in entries:
+            aid = _entry_unsigned_appid(e)
+            if aid is not None:
+                out.add(aid)
     return out
 
 
@@ -568,54 +683,87 @@ def _remove_controller_entries(steam_config_dir: Path, remove_appids: set[int]) 
 
 
 def list_steam_collections(steam_config_dir: Optional[Path] = None, home_override: Optional[Path] = None) -> list[dict[str, Any]]:
-    """Reads static user collections from Steam's cloud-storage-namespace-1.json."""
-    cfg_dir = steam_config_dir
-    if cfg_dir is None:
-        configs = find_steam_userdata_configs(home_override=home_override)
-        if not configs:
-            return []
-        cfg_dir = configs[0]
-
-    cloud_file = cfg_dir / "cloudstorage" / "cloud-storage-namespace-1.json"
-    if not cloud_file.is_file():
-        return []
-    try:
-        data = json.loads(cloud_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
-    if not isinstance(data, list):
+    """Reads static user collections from Steam's cloud-storage-namespace-1.json (and shortcuts.vdf tags)."""
+    cfg_dirs = [steam_config_dir] if steam_config_dir is not None else _sorted_userdata_configs(home_override=home_override)
+    if not cfg_dirs:
         return []
 
-    collections: list[dict[str, Any]] = []
-    for item in data:
-        if not (isinstance(item, list) and len(item) >= 2):
-            continue
-        key, meta = item[0], item[1]
-        if not (isinstance(key, str) and key.startswith("user-collections.") and isinstance(meta, dict)):
-            continue
-        if meta.get("is_deleted"):
-            continue
-        raw_val = meta.get("value")
-        if not isinstance(raw_val, str):
-            continue
-        try:
-            val = json.loads(raw_val)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(val, dict) or "filterSpec" in val:
-            continue
-        name = str(val.get("name") or "").strip()
-        if not name:
-            continue
-        added = [int(x) for x in val.get("added", []) if isinstance(x, int)]
-        collections.append({
-            "id": str(val.get("id") or key.split(".", 1)[1]),
-            "key": key,
-            "name": name,
-            "added": added,
-            "is_emunas": key.startswith("user-collections.emunas-"),
-        })
+    by_name_lower: dict[str, dict[str, Any]] = {}
+    for cfg_dir in cfg_dirs:
+        cloud_file = cfg_dir / "cloudstorage" / "cloud-storage-namespace-1.json"
+        if cloud_file.is_file():
+            try:
+                data = json.loads(cloud_file.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                data = []
+            if isinstance(data, list):
+                for item in data:
+                    if not (isinstance(item, list) and len(item) >= 2):
+                        continue
+                    key, meta = item[0], item[1]
+                    if not (isinstance(key, str) and key.startswith("user-collections.") and isinstance(meta, dict)):
+                        continue
+                    if meta.get("is_deleted"):
+                        continue
+                    raw_val = meta.get("value")
+                    if not isinstance(raw_val, str):
+                        continue
+                    try:
+                        val = json.loads(raw_val)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(val, dict) or "filterSpec" in val:
+                        continue
+                    name = str(val.get("name") or "").strip()
+                    if not name:
+                        continue
+                    added = [int(x) for x in val.get("added", []) if isinstance(x, int)]
+                    low = name.lower()
+                    if low in by_name_lower:
+                        existing = by_name_lower[low]
+                        for aid in added:
+                            if aid not in existing["added"]:
+                                existing["added"].append(aid)
+                    else:
+                        by_name_lower[low] = {
+                            "id": str(val.get("id") or key.split(".", 1)[1]),
+                            "key": key,
+                            "name": name,
+                            "added": added,
+                            "is_emunas": key.startswith("user-collections.emunas-"),
+                        }
 
+        # When aggregating across all accounts (UI selector), also pick up static tags from shortcuts.vdf
+        if steam_config_dir is None:
+            vdf_path = cfg_dir / "shortcuts.vdf"
+            if vdf_path.is_file():
+                try:
+                    entries = parse_shortcuts_vdf(vdf_path.read_bytes())
+                except (OSError, ValueError):
+                    entries = []
+                for e in entries:
+                    tags = _vdf_get(e, "tags", {})
+                    if not isinstance(tags, dict):
+                        continue
+                    aid = _entry_unsigned_appid(e)
+                    for tv in tags.values():
+                        tname = str(tv or "").strip()
+                        if not tname or tname.lower() == "emunas":
+                            continue
+                        low = tname.lower()
+                        if low in by_name_lower:
+                            if aid is not None and aid not in by_name_lower[low]["added"]:
+                                by_name_lower[low]["added"].append(aid)
+                        else:
+                            by_name_lower[low] = {
+                                "id": f"tag-{sanitize_id(low)}",
+                                "key": f"tag.{sanitize_id(low)}",
+                                "name": tname,
+                                "added": [aid] if aid is not None else [],
+                                "is_emunas": False,
+                            }
+
+    collections = list(by_name_lower.values())
     collections.sort(key=lambda c: c["name"].lower())
     return collections
 
@@ -723,6 +871,28 @@ def _update_steam_cloud_collections(
     cloud_file.write_text(json.dumps(filtered, ensure_ascii=False), encoding="utf-8")
 
 
+def _copy_artwork_incremental(src: Path, dst: Path) -> bool:
+    """Copies artwork only if missing or changed; unlinks symlinks to avoid SameFileError."""
+    if not src.is_file():
+        return False
+    try:
+        if dst.is_symlink():
+            if os.path.realpath(str(dst)) == os.path.realpath(str(src)):
+                return False
+            dst.unlink(missing_ok=True)
+        elif dst.is_file():
+            if os.path.abspath(str(src)) == os.path.abspath(str(dst)):
+                return False
+            st_s = src.stat()
+            st_d = dst.stat()
+            if st_s.st_size == st_d.st_size and abs(st_s.st_mtime - st_d.st_mtime) <= 2.0:
+                return False
+        shutil.copy2(str(src), str(dst))
+        return True
+    except (shutil.SameFileError, OSError):
+        return False
+
+
 def sync_games_to_steam(
     log,
     games: list[GameEntry],
@@ -730,14 +900,14 @@ def sync_games_to_steam(
     close_steam: bool = True,
     use_collections: bool = True,
     cfg: Optional[dict] = None,
+    relaunch_steam: bool = True,
 ) -> dict[str, Any]:
     """
     Merges EmuNAS games into shortcuts.vdf (preserving user's non-EmuNAS shortcuts),
-    creates shortcuts.vdf.emunas.bak, copies cached artwork into config/grid/,
+    creates shortcuts.vdf.emunas.bak, copies cached artwork incrementally into config/grid/,
     and updates SteamOS Gaming Mode static/existing collections non-destructively.
     """
-    if close_steam:
-        close_steam_cleanly(log)
+    state = prepare_steam_for_write(log, close_steam=close_steam)
 
     steam_config_dir.mkdir(parents=True, exist_ok=True)
     vdf_path = steam_config_dir / "shortcuts.vdf"
@@ -828,8 +998,7 @@ def sync_games_to_steam(
             (g.logo, f"{appid_u}_logo.png"),
         ]
         for src_str, dst_name in mapping:
-            if src_str and Path(src_str).is_file():
-                shutil.copy2(src_str, str(grid_dir / dst_name))
+            if src_str and _copy_artwork_incremental(Path(src_str), grid_dir / dst_name):
                 art_copied += 1
 
     if cfg is not None:
@@ -838,6 +1007,10 @@ def sync_games_to_steam(
         st_cfg["last_sync"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         save_cfg(cfg)
 
+    restarted_steam = False
+    if relaunch_steam and state["can_relaunch"] and state["was_running"]:
+        restarted_steam = relaunch_steam_silent(log)
+
     return {
         "synced": len(managed),
         "preserved": len(preserved),
@@ -845,6 +1018,8 @@ def sync_games_to_steam(
         "artwork_files": art_copied,
         "desktop_input_apps": desktop_applied,
         "vdf_path": str(vdf_path),
+        "restart_required": state["restart_required"],
+        "restarted_steam": restarted_steam,
     }
 
 
@@ -855,13 +1030,13 @@ def remove_games_from_steam(
     close_steam: bool = True,
     cfg: Optional[dict] = None,
     remove_all_emunas: bool = False,
+    relaunch_steam: bool = True,
 ) -> dict[str, Any]:
     """
     Removes specific AppIDs (or all EmuNAS shortcuts) from shortcuts.vdf,
     static cloud collections, Steam Controller configs, and config/grid/.
     """
-    if close_steam:
-        close_steam_cleanly(log)
+    state = prepare_steam_for_write(log, close_steam=close_steam)
 
     vdf_path = steam_config_dir / "shortcuts.vdf"
     target_unsigned = {int(a) & 0xFFFFFFFF for a in target_appids}
@@ -930,8 +1105,14 @@ def remove_games_from_steam(
         st_cfg["managed_appids"] = [] if remove_all_emunas else sorted(cur_managed - removed_ids)
         save_cfg(cfg)
 
+    restarted_steam = False
+    if relaunch_steam and state["can_relaunch"] and state["was_running"]:
+        restarted_steam = relaunch_steam_silent(log)
+
     return {
         "removed": removed_count,
         "artwork_removed": art_removed,
         "remaining": len(kept),
+        "restart_required": state["restart_required"],
+        "restarted_steam": restarted_steam,
     }

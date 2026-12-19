@@ -239,9 +239,29 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {
     border-color: #3b82f6;
 }
 
+QComboBox {
+    padding-right: 28px;
+}
+
 QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
     border: none;
+    border-left: 1px solid #1e2b42;
     width: 24px;
+}
+
+QComboBox::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid #94a3b8;
+}
+
+QComboBox::down-arrow:disabled {
+    border-top-color: #475569;
 }
 
 QComboBox QAbstractItemView {

@@ -134,6 +134,7 @@ class AppConfig:
         "include_emulators": True,
         "console_collections": {},
         "game_collections": {},
+        "custom_collections": [],
         "last_sync": "",
     })
     ignored_migration_path: str = ""

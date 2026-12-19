@@ -270,28 +270,42 @@ class MainWindow(QtWidgets.QMainWindow):
         modal = ModernProgressModal(title, tr(self.lang, "working"), self)
         worker = AsyncWorker(fn, self)
         self._workers.append(worker)
+        outcome: dict = {"ok": False, "res": None, "err": ""}
 
         worker.log_line.connect(modal.set_message)
 
         def _ok(res):
+            outcome["ok"] = True
+            outcome["res"] = res
             modal.accept()
-            if worker in self._workers:
-                self._workers.remove(worker)
-            if on_done:
-                on_done(res)
 
         def _fail(err: str):
+            outcome["ok"] = False
+            outcome["err"] = err
             modal.reject()
-            if worker in self._workers:
-                self._workers.remove(worker)
-            QtWidgets.QMessageBox.critical(self, APP_TITLE, err)
-            if on_error:
-                on_error(err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_fail)
         worker.start()
         modal.exec()
+        worker.wait(500)
+        if worker in self._workers:
+            self._workers.remove(worker)
+        # Ensure the progress modal releases its Wayland/XWayland input grab completely
+        # before opening any follow-up QMessageBox or rebuilding large UI grids.
+        modal.close()
+        modal.deleteLater()
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.processEvents()
+
+        if outcome["ok"]:
+            if on_done:
+                on_done(outcome["res"])
+        else:
+            QtWidgets.QMessageBox.critical(self, APP_TITLE, outcome["err"])
+            if on_error:
+                on_error(outcome["err"])
 
     def _update_sidebar_nas_card(self, nas_state: Optional[bool]) -> None:
         self._last_nas_state = nas_state

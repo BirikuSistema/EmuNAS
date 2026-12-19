@@ -2,6 +2,15 @@
 
 All notable changes to **EmuNAS** are documented in this file.
 
+## [5.1.1] - 2026-12-19
+
+### Fixed
+- **System Freeze on Steam Sync / Remove:** Added `is_gaming_mode()`, `is_launched_from_steam()`, `can_safely_restart_steam()`, `prepare_steam_for_write()`, and `relaunch_steam_silent()` so Steam is never killed in Gaming Mode or when launched inside Steam (`restart_required=True`). In Desktop Mode, uses graceful `steam -shutdown` (no forced `pkill`) and automatically relaunches `steam -silent` afterwards to keep Steam Input trackpads/controls responsive.
+- **Nested Modal Deadlock (`run_async`):** Fully closes and releases `ModernProgressModal` before running `on_done` callbacks or opening follow-up `QMessageBox` dialogs.
+- **Top Collections Dropdown:** Converted `cb_collection` to a direct non-editable dropdown with a visible `QComboBox::down-arrow`, aggregating collections across all `userdata` accounts plus `shortcuts.vdf` tags, saved `custom_collections`, and detected systems, with an inline `+` button and `✏️ New custom collection…` action.
+- **Steam Grid Performance & Selection:** Added in-memory `QPixmap` thumbnail caching, O(1) in-place card selection/inclusion updates (`set_selected` / `set_included`), incremental artwork copy (preventing `SameFileError` on symlinks), single shutdown/relaunch cycle across multiple accounts, and automatic re-inclusion when syncing explicitly selected cards.
+- **Stability Tests (`tests/test_v5_1_1_steam_stability.py`):** 51 total passing tests.
+
 ## [5.1.0] - 2026-12-19
 
 ### Added

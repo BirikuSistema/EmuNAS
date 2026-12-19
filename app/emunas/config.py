@@ -174,6 +174,7 @@ def default_cfg() -> dict[str, Any]:
             "include_emulators": True,
             "console_collections": {},
             "game_collections": {},
+            "custom_collections": [],
             "last_sync": "",
         },
         "ignored_migration_path": "",
@@ -430,6 +431,12 @@ def migrate_config(raw: dict[str, Any]) -> dict[str, Any]:
             cfg["steam"]["console_collections"] = {}
         if not isinstance(cfg["steam"].get("game_collections"), dict):
             cfg["steam"]["game_collections"] = {}
+        if not isinstance(cfg["steam"].get("custom_collections"), list):
+            cfg["steam"]["custom_collections"] = []
+        else:
+            cfg["steam"]["custom_collections"] = sorted({
+                str(x).strip() for x in cfg["steam"]["custom_collections"] if str(x).strip()
+            })
         if not isinstance(cfg["steam"].get("excluded_games"), list):
             cfg["steam"]["excluded_games"] = []
         if not isinstance(cfg["steam"].get("managed_appids"), list):

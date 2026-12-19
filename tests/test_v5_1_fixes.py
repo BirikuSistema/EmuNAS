@@ -291,7 +291,9 @@ def test_steam_library_cache_and_bulk_collection_ui(tmp_path: Path, monkeypatch)
     # Select g1 and g3 across different systems and bulk-assign "Favoritos"
     view._selected_ids = {"switch:a", "ps2:c"}
     view._refresh_collection_combo()
-    view.cb_collection.setEditText("Favoritos")
+    fav_idx = view.cb_collection.findData("Favoritos")
+    assert fav_idx >= 0
+    view.cb_collection.setCurrentIndex(fav_idx)
     view._on_apply_collection_filter()
     assert cfg["steam"]["game_collections"]["switch:a"] == "Favoritos"
     assert cfg["steam"]["game_collections"]["ps2:c"] == "Favoritos"

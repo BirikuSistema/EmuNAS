@@ -16,6 +16,8 @@ from ..services.steam_vdf import (
     find_steam_userdata_configs,
     get_synced_steam_appids,
     list_steam_collections,
+    prepare_steam_for_write,
+    relaunch_steam_silent,
     remove_games_from_steam,
     resolve_game_collection,
     sync_games_to_steam,
@@ -105,6 +107,7 @@ class GamePosterCard(QtWidgets.QFrame):
         on_select_toggle: Callable[[GameEntry], None],
         on_collection_pick: Callable[[GameEntry, str], None],
         on_remove_from_steam: Callable[[GameEntry], None],
+        poster_pixmap: Optional["QtGui.QPixmap"] = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -124,20 +127,9 @@ class GamePosterCard(QtWidgets.QFrame):
         poster = QtWidgets.QLabel(poster_wrap)
         poster.setGeometry(0, 0, 146, 206)
         poster.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        if game.grid_p and Path(game.grid_p).is_file():
-            pm = QtGui.QPixmap(game.grid_p)
-            if not pm.isNull():
-                poster.setPixmap(
-                    pm.scaled(
-                        146,
-                        206,
-                        QtCore.Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                        QtCore.Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-                poster.setStyleSheet("border-radius: 7px; background-color: #0b101b;")
-            else:
-                self._set_placeholder(poster, game)
+        if poster_pixmap is not None and not poster_pixmap.isNull():
+            poster.setPixmap(poster_pixmap)
+            poster.setStyleSheet("border-radius: 7px; background-color: #0b101b;")
         else:
             self._set_placeholder(poster, game)
 
@@ -150,25 +142,25 @@ class GamePosterCard(QtWidgets.QFrame):
             badge.adjustSize()
             badge.move(6, 6)
 
-        if selected:
-            sel_dot = QtWidgets.QLabel("✓", poster_wrap)
-            sel_dot.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            sel_dot.setFixedSize(22, 22)
-            sel_dot.setStyleSheet(
-                "background-color: #3b82f6; color: #ffffff; border: 2px solid #93c5fd; "
-                "border-radius: 11px; font-size: 12px; font-weight: 700;"
-            )
-            sel_dot.move(146 - 28, 6)
+        self._sel_dot = QtWidgets.QLabel("✓", poster_wrap)
+        self._sel_dot.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self._sel_dot.setFixedSize(22, 22)
+        self._sel_dot.setStyleSheet(
+            "background-color: #3b82f6; color: #ffffff; border: 2px solid #93c5fd; "
+            "border-radius: 11px; font-size: 12px; font-weight: 700;"
+        )
+        self._sel_dot.move(146 - 28, 6)
+        self._sel_dot.setVisible(selected)
 
         make_pointing_cursor(poster_wrap)
         lay.addWidget(poster_wrap)
 
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(6)
-        chk = QtWidgets.QCheckBox()
-        chk.setChecked(game.included)
-        make_pointing_cursor(chk)
-        chk.stateChanged.connect(lambda state: on_toggle(game, state == QtCore.Qt.CheckState.Checked.value))
+        self._chk = QtWidgets.QCheckBox()
+        self._chk.setChecked(game.included)
+        make_pointing_cursor(self._chk)
+        self._chk.stateChanged.connect(lambda state: on_toggle(game, state == QtCore.Qt.CheckState.Checked.value))
 
         title_lbl = QtWidgets.QLabel(game.title)
         title_lbl.setToolTip(game.title)
@@ -177,7 +169,7 @@ class GamePosterCard(QtWidgets.QFrame):
         metrics = QtGui.QFontMetrics(title_lbl.font())
         title_lbl.setText(metrics.elidedText(game.title, QtCore.Qt.TextElideMode.ElideRight, 114))
 
-        row.addWidget(chk)
+        row.addWidget(self._chk)
         row.addWidget(title_lbl, 1)
         lay.addLayout(row)
 
@@ -206,6 +198,19 @@ class GamePosterCard(QtWidgets.QFrame):
             )
         )
         lay.addWidget(btn_col)
+
+    def set_selected(self, selected: bool) -> None:
+        if self._selected == selected:
+            return
+        self._selected = selected
+        self._sel_dot.setVisible(selected)
+        self._apply_card_border()
+
+    def set_included(self, included: bool) -> None:
+        if self._chk.isChecked() != included:
+            self._chk.blockSignals(True)
+            self._chk.setChecked(included)
+            self._chk.blockSignals(False)
 
     def _apply_card_border(self) -> None:
         if self._selected:
@@ -301,6 +306,8 @@ class SteamView(QtWidgets.QWidget):
         self._selected_ids: set[str] = set()
         self._synced_appids: set[int] = set()
         self._steam_collections: list[dict] = []
+        self._cards_by_id: dict[str, GamePosterCard] = {}
+        self._poster_cache: dict[str, QtGui.QPixmap] = {}
         self._last_cols = 0
         self._loaded_cache = False
 
@@ -360,9 +367,17 @@ class SteamView(QtWidgets.QWidget):
         bl.addWidget(self.chk_collections)
 
         self.cb_collection = QtWidgets.QComboBox()
-        self.cb_collection.setEditable(True)
+        self.cb_collection.setEditable(False)
         self.cb_collection.setMinimumWidth(210)
+        self.cb_collection.activated.connect(self._on_collection_combo_activated)
+        make_pointing_cursor(self.cb_collection)
         bl.addWidget(self.cb_collection, 1)
+
+        self.btn_new_col = QtWidgets.QPushButton("+")
+        self.btn_new_col.setFixedWidth(34)
+        make_pointing_cursor(self.btn_new_col)
+        self.btn_new_col.clicked.connect(self._prompt_new_top_collection)
+        bl.addWidget(self.btn_new_col)
 
         self.btn_apply_col = QtWidgets.QPushButton()
         make_pointing_cursor(self.btn_apply_col)
@@ -438,7 +453,7 @@ class SteamView(QtWidgets.QWidget):
         self._synced_appids = get_synced_steam_appids()
 
     def _all_collection_names(self) -> list[str]:
-        """Merges Steam cloud collections with custom collections defined in EmuNAS config."""
+        """Merges Steam cloud collections, VDF tags, saved custom/assigned collections, and detected systems."""
         cfg = self.get_cfg()
         steam_cfg = cfg.get("steam", {})
         names: list[str] = []
@@ -446,7 +461,7 @@ class SteamView(QtWidgets.QWidget):
 
         def _add(raw: str) -> None:
             clean = str(raw or "").strip()
-            if not clean or clean in ("__none__", "__auto__"):
+            if not clean or clean in ("__none__", "__auto__", "__new__"):
                 return
             low = clean.lower()
             if low not in seen:
@@ -455,10 +470,14 @@ class SteamView(QtWidgets.QWidget):
 
         for col in self._steam_collections:
             _add(col.get("name", ""))
+        for val in (steam_cfg.get("custom_collections") or []):
+            _add(val)
         for val in (steam_cfg.get("console_collections") or {}).values():
             _add(val)
         for val in (steam_cfg.get("game_collections") or {}).values():
             _add(val)
+        for g in self._games:
+            _add(g.system)
         names.sort(key=lambda s: s.lower())
         return names
 
@@ -500,25 +519,31 @@ class SteamView(QtWidgets.QWidget):
         self.btn_sel_none.setEnabled(sel_n > 0)
         self.btn_sel_visible.setEnabled(bool(self._visible_games()))
 
-    def _refresh_collection_combo(self) -> None:
+    def _refresh_collection_combo(self, prefer_data: Optional[str] = None) -> None:
         cfg = self.get_cfg()
         lang = cfg.get("lang", "es")
         flt = self.cb_sys.currentData() or ""
         use_cols = self.chk_collections.isChecked()
         self.cb_collection.setEnabled(use_cols)
+        self.btn_new_col.setEnabled(use_cols)
         self.btn_apply_col.setEnabled(use_cols and bool(self._target_games_for_bulk()))
 
         self.cb_collection.blockSignals(True)
-        cur_txt = self.cb_collection.currentText()
+        prev_data = prefer_data if prefer_data is not None else self.cb_collection.currentData()
         self.cb_collection.clear()
         if flt and not self._selected_ids:
             suggested = cfg.get("steam", {}).get("console_collections", {}).get(flt) or flt
-            self.cb_collection.addItem(f"✨ {suggested}", suggested)
+            if suggested not in ("__none__", "__auto__", "__new__"):
+                self.cb_collection.addItem(f"✨ {suggested}", suggested)
+            self.cb_collection.addItem(tr(lang, "steam_col_auto"), "__auto__")
         else:
             self.cb_collection.addItem(tr(lang, "steam_col_auto"), "__auto__")
 
         counts_by_name = {c["name"].lower(): len(c.get("added", [])) for c in self._steam_collections}
-        seen = {flt.lower()} if (flt and not self._selected_ids) else set()
+        seen = set()
+        if flt and not self._selected_ids:
+            suggested = cfg.get("steam", {}).get("console_collections", {}).get(flt) or flt
+            seen.add(str(suggested).lower())
         for cname in self._all_collection_names():
             if cname.lower() in seen:
                 continue
@@ -528,9 +553,38 @@ class SteamView(QtWidgets.QWidget):
             self.cb_collection.addItem(label, cname)
 
         self.cb_collection.addItem(tr(lang, "steam_col_none"), "__none__")
-        if cur_txt and self.cb_collection.findText(cur_txt) >= 0:
-            self.cb_collection.setCurrentText(cur_txt)
+        self.cb_collection.addItem(tr(lang, "steam_col_custom_action"), "__new__")
+
+        if prev_data and prev_data != "__new__":
+            idx = self.cb_collection.findData(prev_data)
+            if idx >= 0:
+                self.cb_collection.setCurrentIndex(idx)
         self.cb_collection.blockSignals(False)
+
+    def _on_collection_combo_activated(self, index: int) -> None:
+        if self.cb_collection.itemData(index) == "__new__":
+            self._prompt_new_top_collection()
+
+    def _prompt_new_top_collection(self) -> None:
+        cfg = self.get_cfg()
+        lang = cfg.get("lang", "es")
+        flt = self.cb_sys.currentData() or ""
+        name, ok = QtWidgets.QInputDialog.getText(
+            self,
+            tr(lang, "steam_collection_label"),
+            tr(lang, "steam_col_new_prompt"),
+            text=flt,
+        )
+        clean = name.strip() if ok else ""
+        if not clean:
+            self._refresh_collection_combo(prefer_data="__auto__")
+            return
+        custom_list = cfg.setdefault("steam", {}).setdefault("custom_collections", [])
+        if all(str(x).lower() != clean.lower() for x in custom_list):
+            custom_list.append(clean)
+            custom_list.sort(key=lambda s: s.lower())
+            save_cfg(cfg)
+        self._refresh_collection_combo(prefer_data=clean)
 
     def retranslate(self) -> None:
         lang = self.get_cfg().get("lang", "es")
@@ -544,6 +598,7 @@ class SteamView(QtWidgets.QWidget):
         self.btn_sel_visible.setText(tr(lang, "steam_select_visible"))
         self.btn_sel_none.setText(tr(lang, "steam_select_none"))
         self.btn_remove_steam.setText(tr(lang, "steam_remove_btn"))
+        self.btn_new_col.setToolTip(tr(lang, "steam_col_new_btn_tip"))
         self._refresh_sys_filter()
         self._refresh_collection_combo()
         self._render_grid()
@@ -596,11 +651,14 @@ class SteamView(QtWidgets.QWidget):
         self._render_grid()
 
     def _selected_collection_value(self) -> str:
-        txt = self.cb_collection.currentText().strip()
-        idx = self.cb_collection.currentIndex()
-        if idx >= 0 and txt == self.cb_collection.itemText(idx):
-            return str(self.cb_collection.itemData(idx) or "")
-        return txt
+        if self.cb_collection.isEditable():
+            txt = self.cb_collection.currentText().strip()
+            idx = self.cb_collection.currentIndex()
+            if idx >= 0 and txt == self.cb_collection.itemText(idx):
+                return str(self.cb_collection.itemData(idx) or "")
+            return txt
+        data = self.cb_collection.currentData()
+        return str(data or "")
 
     def _on_apply_collection_filter(self) -> None:
         cfg = self.get_cfg()
@@ -609,6 +667,9 @@ class SteamView(QtWidgets.QWidget):
         g_cols = steam_cfg.setdefault("game_collections", {})
 
         val = self._selected_collection_value()
+        if not val or val == "__new__":
+            self._prompt_new_top_collection()
+            return
         flt = self.cb_sys.currentData() or ""
 
         if self._selected_ids:
@@ -665,21 +726,34 @@ class SteamView(QtWidgets.QWidget):
     def _toggle_card_selection(self, game: GameEntry) -> None:
         if game.id in self._selected_ids:
             self._selected_ids.discard(game.id)
+            selected = False
         else:
             self._selected_ids.add(game.id)
+            selected = True
+        card = self._cards_by_id.get(game.id)
+        if card is not None:
+            card.set_selected(selected)
+        self._refresh_count_pill()
         self._refresh_collection_combo()
-        self._render_grid()
 
     def _select_visible(self) -> None:
         for g in self._visible_games():
             self._selected_ids.add(g.id)
+            card = self._cards_by_id.get(g.id)
+            if card is not None:
+                card.set_selected(True)
+        self._refresh_count_pill()
         self._refresh_collection_combo()
-        self._render_grid()
 
     def _clear_selection(self) -> None:
+        prev_ids = list(self._selected_ids)
         self._selected_ids.clear()
+        for gid in prev_ids:
+            card = self._cards_by_id.get(gid)
+            if card is not None:
+                card.set_selected(False)
+        self._refresh_count_pill()
         self._refresh_collection_combo()
-        self._render_grid()
 
     def _toggle_selected_inclusion(self) -> None:
         if not self._selected_ids:
@@ -695,10 +769,34 @@ class SteamView(QtWidgets.QWidget):
                 excl.discard(g.id)
             else:
                 excl.add(g.id)
+            card = self._cards_by_id.get(g.id)
+            if card is not None:
+                card.set_included(new_state)
         cfg["steam"]["excluded_games"] = sorted(excl)
         save_cfg(cfg)
         save_cached_games(self._games)
-        self._render_grid()
+        self._refresh_count_pill()
+
+    def _get_poster_pixmap(self, path_str: str) -> Optional["QtGui.QPixmap"]:
+        if not path_str:
+            return None
+        cached = self._poster_cache.get(path_str)
+        if cached is not None:
+            return cached
+        p = Path(path_str)
+        if not p.is_file():
+            return None
+        pm = QtGui.QPixmap(path_str)
+        if pm.isNull():
+            return None
+        scaled = pm.scaled(
+            146,
+            206,
+            QtCore.Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            QtCore.Qt.TransformationMode.SmoothTransformation,
+        )
+        self._poster_cache[path_str] = scaled
+        return scaled
 
     def _is_game_in_steam(self, game: GameEntry) -> bool:
         aid = game.steam_appid or compute_steam_appid(f'"{game.launch_cmd}"', game.title)
@@ -709,6 +807,7 @@ class SteamView(QtWidgets.QWidget):
             item = self.grid_lay.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        self._cards_by_id.clear()
 
         self._refresh_count_pill()
         cfg = self.get_cfg()
@@ -740,7 +839,9 @@ class SteamView(QtWidgets.QWidget):
                 self._toggle_card_selection,
                 self._on_game_collection_picked,
                 self._on_remove_single_game_from_steam,
+                poster_pixmap=self._get_poster_pixmap(g.grid_p),
             )
+            self._cards_by_id[g.id] = card
             self.grid_lay.addWidget(card, idx // cols, idx % cols)
 
     def resizeEvent(self, event) -> None:
@@ -771,6 +872,7 @@ class SteamView(QtWidgets.QWidget):
 
         def _done(res: list[GameEntry]):
             self._games = res
+            self._poster_cache.clear()
             valid_ids = {g.id for g in res}
             self._selected_ids &= valid_ids
             save_cached_games(res)
@@ -797,6 +899,8 @@ class SteamView(QtWidgets.QWidget):
             for g in targets:
                 log(g.title)
                 fetch_artwork_for_game(g, api_key, cfg)
+                if g.grid_p:
+                    self._poster_cache.pop(g.grid_p, None)
             save_cached_games(self._games)
 
         self.run_async(tr(cfg.get("lang", "es"), "steam_fetch_art"), _job, on_done=lambda _: self._render_grid())
@@ -810,27 +914,55 @@ class SteamView(QtWidgets.QWidget):
             QtWidgets.QMessageBox.warning(self, "EmuNAS", tr(lang, "steam_no_account"))
             return
 
+        # If the user explicitly selected cards and clicked Sync, ensure they are included
+        if self._selected_ids:
+            excl = set(cfg.setdefault("steam", {}).get("excluded_games", []))
+            changed_incl = False
+            for g in self._games:
+                if g.id in self._selected_ids and not g.included:
+                    g.included = True
+                    excl.discard(g.id)
+                    changed_incl = True
+            if changed_incl:
+                cfg["steam"]["excluded_games"] = sorted(excl)
+                save_cfg(cfg)
+
         def _job(log):
+            steam_state = prepare_steam_for_write(log, close_steam=True)
             total = 0
             for acc_cfg in accounts:
                 res = sync_games_to_steam(
                     log,
                     self._games,
                     acc_cfg,
-                    close_steam=True,
+                    close_steam=False,
                     use_collections=use_cols,
                     cfg=cfg,
+                    relaunch_steam=False,
                 )
                 total = res["synced"]
+            restarted = False
+            if steam_state["can_relaunch"] and steam_state["was_running"]:
+                restarted = relaunch_steam_silent(log)
             save_cached_games(self._games)
-            return total
+            return {
+                "count": total,
+                "restart_required": steam_state["restart_required"],
+                "restarted": restarted,
+            }
 
-        def _done(cnt: int):
+        def _done(info: dict):
             self._reload_steam_state()
             self._refresh_collection_combo()
             self._render_grid()
+            if info.get("restart_required"):
+                key = "steam_sync_ok_restart"
+            elif info.get("restarted"):
+                key = "steam_sync_ok_restarted"
+            else:
+                key = "steam_sync_ok"
             QtWidgets.QMessageBox.information(
-                self, "EmuNAS", tr(lang, "steam_sync_ok", count=cnt, user=accounts[0].parent.name)
+                self, "EmuNAS", tr(lang, key, count=info["count"], user=accounts[0].parent.name)
             )
 
         self.run_async(tr(lang, "steam_sync_btn"), _job, on_done=_done)
@@ -844,25 +976,40 @@ class SteamView(QtWidgets.QWidget):
             return
 
         def _job(log):
+            steam_state = prepare_steam_for_write(log, close_steam=True)
             removed = 0
             for acc_cfg in accounts:
                 res = remove_games_from_steam(
                     log,
                     target_appids,
                     acc_cfg,
-                    close_steam=True,
+                    close_steam=False,
                     cfg=cfg,
                     remove_all_emunas=remove_all_emunas,
+                    relaunch_steam=False,
                 )
                 removed = max(removed, res["removed"])
-            return removed
+            restarted = False
+            if steam_state["can_relaunch"] and steam_state["was_running"]:
+                restarted = relaunch_steam_silent(log)
+            return {
+                "count": removed,
+                "restart_required": steam_state["restart_required"],
+                "restarted": restarted,
+            }
 
-        def _done(cnt: int):
+        def _done(info: dict):
             self._selected_ids.clear()
             self._reload_steam_state()
             self._refresh_collection_combo()
             self._render_grid()
-            QtWidgets.QMessageBox.information(self, "EmuNAS", tr(lang, "steam_remove_ok", count=cnt))
+            if info.get("restart_required"):
+                key = "steam_remove_ok_restart"
+            elif info.get("restarted"):
+                key = "steam_remove_ok_restarted"
+            else:
+                key = "steam_remove_ok"
+            QtWidgets.QMessageBox.information(self, "EmuNAS", tr(lang, key, count=info["count"]))
 
         self.run_async(tr(lang, "steam_remove_btn"), _job, on_done=_done)
 
