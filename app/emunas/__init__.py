@@ -6,7 +6,7 @@ Autonomous emulation & network storage suite for SteamOS (Steam Deck / Steam Mac
 
 APP_ID = "emunas"
 APP_TITLE = "EmuNAS"
-VERSION = "5.0.0"
+VERSION = "5.1.0"
 
 GITHUB_REPO = "BirikuSistema/EmuNAS"
 GITHUB_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

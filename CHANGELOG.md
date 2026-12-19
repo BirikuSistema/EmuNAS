@@ -2,6 +2,22 @@
 
 All notable changes to **EmuNAS** are documented in this file.
 
+## [5.1.0] - 2026-12-19
+
+### Added
+- **GitHub API Client with ETag/TTL Cache (`services/github_client.py`):** Persistent caching in `~/.config/nas-roms/github_cache.json` using `If-None-Match` (`304 Not Modified` consumes zero API quota), `GITHUB_TOKEN` support, and clear HTTP `403`/`429` rate-limit errors.
+- **Persistent Steam Library Cache & Multi-Select Management:** Remembers last scan (`steam_library_cache.json`) and `last_sync` date; adds poster multi-selection, top-bar bulk collection assignment (`Apply (N)`), bulk include/exclude, `✓ Steam` badges, and `Remove from Steam` (both per-card and bulk/cleanup of `shortcuts.vdf`, `cloud-storage-namespace-1.json`, `grid/`, and controller configs).
+- **SteamOS Post-Update Auto-Repair Timer:** Added `nas-roms-ensure-deps.timer` (`OnBootSec=30s`, `OnUnitActiveSec=2min`) with `RemainAfterExit=no`, network wait, stale `db.lck` cleanup, `archlinux holo jupiter` keyring population, automatic `systemctl reset-failed` / `.automount` recovery, and `--verify-links`.
+- **Shared SteamGridDB API Key & Config Backup:** Atomic `config.json.bak` recovery on corrupt reads, local `0600` backup (`~/.config/nas-roms/steamgriddb_api_key`), and optional NAS sharing (`downloaded_media/steamgrid/.sgdb_key`) when `sync_media` is enabled.
+- **Package Entrypoint (`app/emunas/__main__.py`):** Enables `python3 -m emunas`.
+- **Regression Suite (`tests/test_v5_1_fixes.py`):** 46 total passing tests covering GitHub caching, Steam deduplication/deletion, API key recovery, Flatpak scanning, SteamOS auto-repair, and multi-machine save reconciliation.
+
+### Fixed
+- **Updater Double Request & Broken Raw Fallback:** Fixed `GITHUB_RAW_PY_URL` to point to `app/emunas/__init__.py` and only query it if the GitHub Releases API fails. Also updated `.github/workflows/release.yml` to publish `app/emunas.pyz` alongside `EmuNAS-x86_64.AppImage`.
+- **Steam Shortcut Duplication:** Added case-insensitive VDF lookups, persistent `DevkitGameID` marker (`emunas:<game.id>`), `managed_appids`, and `(Exe, AppName)` matching to prevent duplicate/triplicate entries after Steam rewrites or strips `tags`.
+- **Multi-Machine Save Profile Reconciliation:** Unified Switch/Switch2 `profiles.dat` under `saves/`, auto-generated valid `profiles.dat` when saves arrive before profile creation, merged/deleted orphaned UUID folders on **both** local disk and NAS (eliminating 5-min ping-pong re-downloads), and added profile reconciliation for RPCS3, shadPS4, and Xenia.
+- **Audit Fixes:** Fixed `install.sh` to copy `app/emunas/` and `emunas.pyz`, Flatpak ROM launch commands in `scan_games()`, automatic save symlinking after emulator installation, sidebar NAS state preservation on language switch, backup table emulator filtering and NAS replication for manual backups, and `cb_stor` revert on heavy storage switch errors.
+
 ## [5.0.0] - 2026-11-28
 
 ### Added
