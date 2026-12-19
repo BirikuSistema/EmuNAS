@@ -2,6 +2,11 @@
 
 All notable changes to **EmuNAS** are documented in this file.
 
+## [5.1.2] - 2026-12-19
+
+### Fixed
+- **Immediate Update Detection:** Changed `_check_updates_silent()` to validate with `ttl_sec=0.0` + `ETag` (`If-None-Match`). GitHub `304 Not Modified` responses consume zero rate-limit quota while newly published releases are now detected immediately on startup instead of waiting up to 6 hours.
+
 ## [5.1.1] - 2026-12-19
 
 ### Fixed

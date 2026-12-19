@@ -121,6 +121,20 @@ def test_updater_only_hits_raw_fallback_on_api_failure(monkeypatch):
     assert info2["latest"] == "5.2.0"
     assert [k for k, _ in fetched] == ["api", "raw"]
 
+    # Silent startup check must use ttl_sec=0.0 with ETag caching enabled
+    from emunas.services.updater import _check_updates_silent
+
+    seen_kwargs = {}
+
+    def fake_check(**kwargs):
+        seen_kwargs.update(kwargs)
+        return {"available": False, "latest": "5.1.2"}
+
+    monkeypatch.setattr("emunas.services.updater.check_for_updates", fake_check)
+    _check_updates_silent()
+    assert seen_kwargs["ttl_sec"] == 0.0
+    assert seen_kwargs["use_cache"] is True
+
 
 def test_config_backup_recovery_and_steamgriddb_key_nas_sync(tmp_path: Path, monkeypatch):
     conf = tmp_path / "config.json"

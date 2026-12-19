@@ -104,8 +104,9 @@ def check_for_updates(
 
 def _check_updates_silent(log=None) -> Optional[dict]:
     try:
-        # 6-hour TTL + ETag validation (304 responses consume zero GitHub API quota)
-        return check_for_updates(log=log, timeout=4.0, ttl_sec=21600.0, use_cache=True)
+        # Always validate via ETag (If-None-Match): 304 Not Modified consumes zero GitHub API quota
+        # while ensuring newly published releases are detected immediately on startup.
+        return check_for_updates(log=log, timeout=4.0, ttl_sec=0.0, use_cache=True)
     except Exception:  # noqa: BLE001
         return None
 
